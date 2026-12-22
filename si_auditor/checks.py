@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import difflib
 from pathlib import Path
 import re
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -1063,6 +1064,34 @@ def fix_text(text: str, filename: str = "<input>", max_passes: int = 3) -> Tuple
             break
         current = next_text
     return current, initial_report
+
+
+def preview_fix_diff(
+    text: str,
+    filename: str = "<input>",
+    max_passes: int = 3,
+) -> Tuple[str, AuditReport]:
+    """Generate a non-mutating unified diff preview for deterministic SI-unit auto-repairs.
+
+    Returns ``(diff_text, initial_report)``. ``diff_text`` is empty when no changes are needed.
+    """
+    fixed, initial_report = fix_text(text, filename=filename, max_passes=max_passes)
+    if fixed == text:
+        return "", initial_report
+    orig_lines = text.splitlines(keepends=True)
+    fixed_lines = fixed.splitlines(keepends=True)
+    diff_lines = list(
+        difflib.unified_diff(
+            orig_lines,
+            fixed_lines,
+            fromfile=f"a/{filename}",
+            tofile=f"b/{filename}",
+        )
+    )
+    diff_text = "".join(diff_lines)
+    if diff_text and not diff_text.endswith("\n"):
+        diff_text += "\n"
+    return diff_text, initial_report
 
 
 def audit_file(path: str | Path) -> AuditReport:

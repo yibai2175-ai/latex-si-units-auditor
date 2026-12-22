@@ -9,6 +9,7 @@ from .checks import (
     audit_path,
     audit_text,
     fix_text,
+    preview_fix_diff,
 )
 
 __version__ = "1.0.0"
@@ -23,4 +24,5 @@ __all__ = [
     "audit_path",
     "audit_text",
     "fix_text",
+    "preview_fix_diff",
 ]

@@ -8,6 +8,7 @@ Pure-Python CLI, library, and composite GitHub Action to **audit and determinist
 Built by **Yibai Studio** / **ActionBridge Labs** · MIT Licensed.
 
 - **Free Browser Checker:** [yibai2175-ai.github.io/tools/si-units-latex-checker/](https://yibai2175-ai.github.io/tools/si-units-latex-checker/)
+- **Free Browser Checker (JP):** [yibai2175-ai.github.io/jp/tools/si-units-latex-checker/](https://yibai2175-ai.github.io/jp/tools/si-units-latex-checker/)
 - **Interactive Physics Lab (`/lab v6.0`):** [actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab)
 - **Repository:** [github.com/yibai2175-ai/latex-si-units-auditor](https://github.com/yibai2175-ai/latex-si-units-auditor)
 
@@ -59,6 +60,12 @@ python3 -m si_auditor examples/clean_si.tex
 # Audit the sloppy fixture (0/100 FAIL, exit 1)
 python3 -m si_auditor examples/sloppy_si.tex
 
+# Non-mutating unified diff preview for siunitx / \qty{...}{...} auto-repairs
+python3 -m si_auditor examples/sloppy_si.tex --fix-preview
+
+# GitHub PR-comment Markdown audit report (shields.io badge + rule breakdown table)
+python3 -m si_auditor examples/clean_si.tex --markdown
+
 # Deterministically auto-fix to a separate file (100/100 PASS, exit 0)
 python3 -m si_auditor examples/sloppy_si.tex --fix --fixed-output /tmp/fixed.tex
 
@@ -69,9 +76,66 @@ python3 -m si_auditor check paper.tex --fix --format json --output si-units-repo
 python3 -m si_auditor check manuscript/ --format markdown
 ```
 
+### Verbatim `--markdown` Output (`python3 -m si_auditor examples/clean_si.tex --markdown`)
+
+````markdown
+## SI Units Audit — `examples/clean_si.tex`
+
+![SI Units Audit PASS](https://img.shields.io/badge/SI_Units_Audit-PASS_100%2F100-brightgreen)
+
+- **Verdict:** `PASS`
+- **Score:** `100/100`
+- **Errors:** `0` | **Warnings:** `0`
+
+| Check | Status | Count | Description |
+| :--- | :---: | :---: | :--- |
+| `ITALIC_BARE_UNIT` | `PASS` | `0` | Bare SI unit in math mode rendered in italics instead of upright \mathrm{...} or siunitx. |
+| `MISSING_THIN_SPACE` | `PASS` | `0` | Missing thin space (\,) between numeric value and \mathrm{...} SI unit. |
+| `DEPRECATED_INFORMAL_UNIT` | `PASS` | `0` | Informal or deprecated unit name (sec, secs, deg, amps, volts, ohms, cc, micron). |
+| `SI_CASE_ERROR` | `PASS` | `0` | Incorrect SI prefix/unit capitalization (e.g., Kg, Khz, Mhz, Ghz, Ms). |
+| `RAW_MU_UNIT` | `PASS` | `0` | ASCII 'mu'/'u' micro prefix instead of \mu (math) or \micro (siunitx). |
+| `MIXED_SIUNITX_MACRO` | `PASS` | `0` | Legacy siunitx v2 macro (\SI, \si) mixed with modern v3 macro (\qty, \unit). |
+| `CHAINED_SLASH_UNIT` | `PASS` | `0` | Malformed chained slash unit (e.g., m/s/s instead of m/s^2). |
+| `MISSING_SIUNITX_PACKAGE` | `PASS` | `0` | siunitx macro used without \usepackage{siunitx} in preamble. |
+````
+
+### Verbatim `--fix-preview` Output (`python3 -m si_auditor examples/sloppy_si.tex --fix-preview`)
+
+```diff
+--- a/examples/sloppy_si.tex
++++ b/examples/sloppy_si.tex
+@@ -1,5 +1,6 @@
+ \documentclass[11pt]{article}
+ \usepackage{amsmath}
++\usepackage{siunitx}
+ 
+ \title{Sloppy Draft with SI Unit Issues}
+ \author{Yibai Studio}
+@@ -9,13 +10,13 @@
+ \maketitle
+ 
+ \section{Uncalibrated Measurements}
+-Free-fall acceleration was recorded as $g = 9.8 m/s^2$, while the cart accelerated at $a = 3.2 m/s/s$.
+-Peak tension reached $F = 14.5\mathrm{N}$ for a carriage of mass $m = 2.5 Kg$.
++Free-fall acceleration was recorded as $g = 9.8\,\mathrm{m/s^2}$, while the cart accelerated at $a = 3.2\,\mathrm{m/s^2}$.
++Peak tension reached $F = 14.5\,\mathrm{N}$ for a carriage of mass $m = 2.5\,\mathrm{kg}$.
+ 
+-Pulse duration was $\qty{10}{Ms}$ with a repetition rate of $\SI{50}{Khz}$, carrier frequency $f = 2.4 Ghz$, and reference tone $f_r = 100 Mhz$.
+-A rough wait time lasted $5 sec$ (in earlier runs $12 secs$), tilted at $30 deg$.
++Pulse duration was $\qty{10}{ms}$ with a repetition rate of $\qty{50}{kHz}$, carrier frequency $f = 2.4\,\mathrm{GHz}$, and reference tone $f_r = 100\,\mathrm{MHz}$.
++A rough wait time lasted $5\,\mathrm{s}$ (in earlier runs $12\,\mathrm{s}$), tilted at $30^{\circ}$.
+ 
+-Current peaked at $4.2 amps$ under $12 volts$ across a $50 ohms$ shunt inside a $25 cc$ cell.
+-The laser wavelength was $1.5 um$ (waist $8 micron$), alongside a probe channel at $\qty{20}{mu m}$.
++Current peaked at $4.2\,\mathrm{A}$ under $12\,\mathrm{V}$ across a $50\,\mathrm{\Omega}$ shunt inside a $25\,\mathrm{cm^3}$ cell.
++The laser wavelength was $1.5\,\mathrm{\mu m}$ (waist $8\,\mathrm{\mu m}$), alongside a probe channel at $\qty{20}{\micro\metre}$.
+ 
+ \end{document}
+```
+
 ### Exit Codes
 
-- `0` — `PASS` (or `WARN` without `--fail-on-warn`)
+- `0` — `PASS` (or `WARN` without `--fail-on-warn`, or `--fix-preview` completed)
 - `1` — `FAIL` (or `WARN` with `--fail-on-warn`)
 - `2` — Usage error, missing path, or no `.tex` files found
 
@@ -80,11 +144,14 @@ python3 -m si_auditor check manuscript/ --format markdown
 ## Python Library API
 
 ```python
-from si_auditor import audit_text, fix_text
+from si_auditor import audit_text, fix_text, preview_fix_diff
 
 draft = r"Measured $a = 9.8 m/s/s$ with $m = 2.5 Kg$ and $f = 2.4 Ghz$."
 report = audit_text(draft)
 print(report.verdict, report.score)
+
+diff_preview, _ = preview_fix_diff(draft, filename="draft.tex")
+print(diff_preview)
 
 fixed, _ = fix_text(draft)
 print(fixed)

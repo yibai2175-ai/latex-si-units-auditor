@@ -9,7 +9,14 @@ import sys
 from typing import List, Optional, Sequence
 
 from . import __version__
-from .checks import AuditReport, audit_path, audit_text, fix_text, iter_tex_files
+from .checks import (
+    AuditReport,
+    audit_path,
+    audit_text,
+    fix_text,
+    iter_tex_files,
+    preview_fix_diff,
+)
 
 
 def _format_text(reports: Sequence[AuditReport]) -> str:
@@ -28,16 +35,28 @@ def _format_text(reports: Sequence[AuditReport]) -> str:
 def _format_markdown(reports: Sequence[AuditReport]) -> str:
     lines: List[str] = []
     for rep in reports:
+        badge_color = {
+            "PASS": "brightgreen",
+            "WARN": "yellow",
+            "FAIL": "red",
+        }.get(rep.verdict, "lightgrey")
+        badge_url = (
+            f"https://img.shields.io/badge/"
+            f"SI_Units_Audit-{rep.verdict}_{rep.score}%2F100-{badge_color}"
+        )
         lines.append(f"## SI Units Audit — `{rep.target}`")
+        lines.append("")
+        lines.append(f"![SI Units Audit {rep.verdict}]({badge_url})")
         lines.append("")
         lines.append(f"- **Verdict:** `{rep.verdict}`")
         lines.append(f"- **Score:** `{rep.score}/100`")
         lines.append(f"- **Errors:** `{rep.errors}` | **Warnings:** `{rep.warnings}`")
         lines.append("")
-        lines.append("| Check | Status | Count |")
-        lines.append("| :--- | :---: | :---: |")
+        lines.append("| Check | Status | Count | Description |")
+        lines.append("| :--- | :---: | :---: | :--- |")
         for chk in rep.checks:
-            lines.append(f"| `{chk.code}` | `{chk.status}` | `{chk.count}` |")
+            desc = chk.description.replace("|", "\\|")
+            lines.append(f"| `{chk.code}` | `{chk.status}` | `{chk.count}` | {desc} |")
         if rep.findings:
             lines.append("")
             lines.append("### Findings")
@@ -91,15 +110,25 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Report output format (default: text).",
     )
     parser.add_argument(
+        "--markdown",
+        action="store_true",
+        help="Output a GitHub PR-comment Markdown audit report (shorthand for --format markdown).",
+    )
+    parser.add_argument(
         "--output",
         type=str,
         default=None,
-        help="Optional path to write the rendered report instead of stdout only.",
+        help="Optional path to write the rendered report (or diff with --fix-preview) instead of stdout only.",
     )
     parser.add_argument(
         "--fix",
         action="store_true",
         help="Deterministically auto-fix issues in place (or write to --fixed-output for a single file).",
+    )
+    parser.add_argument(
+        "--fix-preview",
+        action="store_true",
+        help="Output a non-mutating unified diff preview showing exact siunitx / \\qty{...}{...} auto-repairs without modifying input files.",
     )
     parser.add_argument(
         "--fixed-output",
@@ -146,9 +175,41 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"error: no .tex files found under: {ns.target}", file=sys.stderr)
         return 2
 
+    if ns.fix_preview and (ns.fix or ns.fixed_output):
+        print("error: --fix-preview cannot be combined with --fix or --fixed-output.", file=sys.stderr)
+        return 2
+
     if ns.fixed_output and (not ns.fix or len(files) != 1):
         print("error: --fixed-output requires --fix and a single target .tex file.", file=sys.stderr)
         return 2
+
+    if ns.fix_preview:
+        if ns.output:
+            out_resolved = Path(ns.output).resolve()
+            if any(out_resolved == f.resolve() for f in files):
+                print(
+                    "error: --fix-preview is non-mutating and cannot overwrite an input .tex file.",
+                    file=sys.stderr,
+                )
+                return 2
+        diff_chunks: List[str] = []
+        for fpath in files:
+            original = fpath.read_text(encoding="utf-8")
+            diff_text, _ = preview_fix_diff(original, filename=str(fpath))
+            if diff_text:
+                diff_chunks.append(diff_text)
+        rendered_diff = (
+            "".join(diff_chunks)
+            if diff_chunks
+            else f"# No SI-unit auto-repairs needed for {ns.target}\n"
+        )
+        if ns.output:
+            out_file = Path(ns.output)
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            out_file.write_text(rendered_diff, encoding="utf-8")
+        else:
+            sys.stdout.write(rendered_diff)
+        return 0
 
     reports: List[AuditReport] = []
     fixed_files: List[str] = []
@@ -167,9 +228,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             reports.append(audit_path(fpath)[0])
 
-    if ns.format == "json":
+    effective_format = "markdown" if ns.markdown else ns.format
+    if effective_format == "json":
         rendered = json.dumps(_aggregate_payload(reports, fixed_files), indent=2) + "\n"
-    elif ns.format == "markdown":
+    elif effective_format == "markdown":
         rendered = _format_markdown(reports)
     else:
         rendered = _format_text(reports)

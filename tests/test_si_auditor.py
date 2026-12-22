@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -10,7 +11,15 @@ import sys
 import tempfile
 import unittest
 
-from si_auditor import ALL_CHECK_CODES, __version__, audit_file, audit_path, audit_text, fix_text
+from si_auditor import (
+    ALL_CHECK_CODES,
+    __version__,
+    audit_file,
+    audit_path,
+    audit_text,
+    fix_text,
+    preview_fix_diff,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CLEAN_TEX = REPO_ROOT / "examples" / "clean_si.tex"
@@ -364,6 +373,90 @@ class TestChecksAndFixes(unittest.TestCase):
             data = json.loads(out_json.read_text(encoding="utf-8"))
             self.assertEqual(data["score"], 100)
             self.assertEqual(data["verdict"], "PASS")
+
+    def test_preview_fix_diff_api_and_clean_empty(self) -> None:
+        clean_src = CLEAN_TEX.read_text(encoding="utf-8")
+        clean_diff, clean_rep = preview_fix_diff(clean_src, filename="examples/clean_si.tex")
+        self.assertEqual(clean_diff, "")
+        self.assertEqual(clean_rep.score, 100)
+
+        sloppy_src = SLOPPY_TEX.read_text(encoding="utf-8")
+        sloppy_diff, sloppy_rep = preview_fix_diff(sloppy_src, filename="examples/sloppy_si.tex")
+        self.assertEqual(sloppy_rep.score, 0)
+        self.assertIn("--- a/examples/sloppy_si.tex", sloppy_diff)
+        self.assertIn("+++ b/examples/sloppy_si.tex", sloppy_diff)
+        self.assertIn("+\\usepackage{siunitx}", sloppy_diff)
+        self.assertIn(r"\qty{10}{ms}", sloppy_diff)
+        self.assertIn(r"\qty{50}{kHz}", sloppy_diff)
+        self.assertIn(r"\qty{20}{\micro\metre}", sloppy_diff)
+
+    def test_cli_fix_preview_non_mutating_sha256(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "sloppy.tex"
+            shutil.copy2(SLOPPY_TEX, target)
+            sha_before = hashlib.sha256(target.read_bytes()).hexdigest()
+
+            res = _run_cli(str(target), "--fix-preview")
+            self.assertEqual(res.returncode, 0)
+            sha_after = hashlib.sha256(target.read_bytes()).hexdigest()
+            self.assertEqual(sha_before, sha_after)
+
+            self.assertIn("--- a/", res.stdout)
+            self.assertIn("+++ b/", res.stdout)
+            self.assertIn("@@ ", res.stdout)
+            self.assertIn(r"\qty{10}{ms}", res.stdout)
+            self.assertIn(r"\qty{50}{kHz}", res.stdout)
+            self.assertIn(r"\qty{20}{\micro\metre}", res.stdout)
+
+            # Writing preview diff to a separate file also preserves source SHA-256.
+            patch_path = Path(tmp) / "fixes.patch"
+            res_out = _run_cli(str(target), "--fix-preview", "--output", str(patch_path))
+            self.assertEqual(res_out.returncode, 0)
+            self.assertEqual(res_out.stdout, "")
+            self.assertTrue(patch_path.is_file())
+            self.assertIn(r"\qty{10}{ms}", patch_path.read_text(encoding="utf-8"))
+            self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), sha_before)
+
+        res_clean = _run_cli(str(CLEAN_TEX), "--fix-preview")
+        self.assertEqual(res_clean.returncode, 0)
+        self.assertIn("No SI-unit auto-repairs needed", res_clean.stdout)
+
+    def test_cli_fix_preview_guards_invalid_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "draft.tex"
+            shutil.copy2(SLOPPY_TEX, target)
+            sha_before = hashlib.sha256(target.read_bytes()).hexdigest()
+
+            res1 = _run_cli(str(target), "--fix-preview", "--fix")
+            self.assertEqual(res1.returncode, 2)
+
+            res2 = _run_cli(str(target), "--fix-preview", "--fixed-output", str(Path(tmp) / "out.tex"))
+            self.assertEqual(res2.returncode, 2)
+
+            res3 = _run_cli(str(target), "--fix-preview", "--output", str(target))
+            self.assertEqual(res3.returncode, 2)
+            self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), sha_before)
+
+    def test_cli_markdown_flag_shields_badge_and_rule_table(self) -> None:
+        res_clean = _run_cli(str(CLEAN_TEX), "--markdown")
+        self.assertEqual(res_clean.returncode, 0)
+        self.assertIn(
+            "https://img.shields.io/badge/SI_Units_Audit-PASS_100%2F100-brightgreen",
+            res_clean.stdout,
+        )
+        self.assertIn("| Check | Status | Count | Description |", res_clean.stdout)
+        for code in ALL_CHECK_CODES:
+            self.assertIn(f"`{code}`", res_clean.stdout)
+
+        res_sloppy = _run_cli(str(SLOPPY_TEX), "--markdown")
+        self.assertEqual(res_sloppy.returncode, 1)
+        self.assertIn(
+            "https://img.shields.io/badge/SI_Units_Audit-FAIL_0%2F100-red",
+            res_sloppy.stdout,
+        )
+        self.assertIn("| Check | Status | Count | Description |", res_sloppy.stdout)
+        self.assertIn("### Findings", res_sloppy.stdout)
+        self.assertIn("`FAIL`", res_sloppy.stdout)
 
 
 if __name__ == "__main__":
