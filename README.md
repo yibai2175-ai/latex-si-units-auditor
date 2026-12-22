@@ -9,7 +9,7 @@ Built by **Yibai Studio** / **ActionBridge Labs** · MIT Licensed.
 
 - **Free Browser Checker:** [yibai2175-ai.github.io/tools/si-units-latex-checker/](https://yibai2175-ai.github.io/tools/si-units-latex-checker/)
 - **Free Browser Checker (JP):** [yibai2175-ai.github.io/jp/tools/si-units-latex-checker/](https://yibai2175-ai.github.io/jp/tools/si-units-latex-checker/)
-- **Interactive Physics Lab (`/lab v6.0`):** [actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab)
+- **Interactive 24-Model Physics Lab (`/lab`):** [actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab#lab-featured-strip](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab#lab-featured-strip) *(with `#lab-featured-strip` & `?model=` permalinks)*
 - **Repository:** [github.com/yibai2175-ai/latex-si-units-auditor](https://github.com/yibai2175-ai/latex-si-units-auditor)
 
 ---
@@ -205,11 +205,12 @@ Take your manuscript from SI-unit hygiene to symbolic proof auditing and interac
 
 | Resource | Details | Link |
 | :--- | :--- | :--- |
-| **SI Units LaTeX Checker (Browser)** | Instant zero-install browser SI-unit & `siunitx` checker | [Open `/tools/si-units-latex-checker/`](https://yibai2175-ai.github.io/tools/si-units-latex-checker/) |
-| **Pack 02 `v3.0`** | AI Physics Referee Cross-Audit & 8 SymPy Verification Suites (`lekie`) | [View Pack 02 `v3.0` (`lekie`)](https://yibai4.gumroad.com/l/lekie) |
-| **Pack 04 `v2.0`** | Symbolic Calculus & Derivation Verification Kit — code `CALC14` | [View Pack 04 `v2.0` (`CALC14`)](https://yibai4.gumroad.com/l/evgdqu) |
-| **Mega-Bundle `v4.0`** | Complete all-access STEM & verification bundle — code `BUNDLE45` | [View Mega-Bundle `v4.0` (`BUNDLE45`)](https://yibai4.gumroad.com/l/hrtmnw) |
-| **Interactive Physics Lab `/lab v6.0`** | 22-model live browser physics simulation sandbox | [Open `/lab v6.0`](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab) |
+| **SI Units LaTeX Checker (Browser)** | Instant zero-install browser SI-unit & `siunitx` checker (`28/28` EN/JP browser tools) | [Open `/tools/si-units-latex-checker/`](https://yibai2175-ai.github.io/tools/si-units-latex-checker/) |
+| **Pack 02 `v4.0`** | AI Physics Referee Cross-Audit & 8 SymPy Verification Suites (`lekie`) | [View Pack 02 `v4.0` (`lekie`)](https://yibai4.gumroad.com/l/lekie) |
+| **Pack 04 `v4.0`** | AP/IB/Olympiad Math & Physics Kit — code `CALC14` | [View Pack 04 `v4.0` (`CALC14`)](https://yibai4.gumroad.com/l/evgdqu) |
+| **Bundle `v6.4 Master`** | `438` entries across Packs 01–06 (incl. Packs 01–05 `v4.0`) — **`$135 → $45 w/ BUNDLE45`** | [View Bundle `v6.4 Master` (`BUNDLE45`)](https://yibai4.gumroad.com/l/hrtmnw) |
+| **24-Model Interactive Physics Lab (`/lab`)** | Live 60fps browser physics simulation sandbox (`#lab-featured-strip` & `?model=` permalinks) | [Open `/lab#lab-featured-strip`](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab#lab-featured-strip) |
+| **Live MCP Playground (`19` `/mcp` tools)** | Interactive remote MCP tool explorer | [Open `/playground`](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/playground) |
 
 More open-source tools: [github.com/yibai2175-ai](https://github.com/yibai2175-ai) · Contact: `yibai2175@gmail.com`
 
@@ -217,13 +218,14 @@ More open-source tools: [github.com/yibai2175-ai](https://github.com/yibai2175-a
 
 ## Live 24-Model Interactive Physics Lab & STEM Kits
 
-Explore 24 deterministic, browser-native 60fps physics and math simulations (zero install, dark cinema & lecture paper themes, `1920x1080` PNG & WebM export) alongside our production STEM kits:
+Explore 24 deterministic, browser-native 60fps physics and math simulations (zero install, dark cinema & lecture paper themes, `#lab-featured-strip` & `?model=` permalinks, `1920x1080` PNG & WebM export) alongside our production STEM kits:
 
 | Resource | Link |
 | :--- | :--- |
-| **Live 24-Model Interactive Physics Lab (`/lab`)** | [actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab) |
+| **Live 24-Model Interactive Physics Lab (`/lab`)** | [actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab#lab-featured-strip](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab#lab-featured-strip) |
 | **Live 1080p Showcase (`/showcase`)** | [actionbridge-mcp-hf3mflzhvq-de.a.run.app/showcase](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/showcase) |
-| **All-Access STEM & MCP Mega-Bundle (Packs 01-06)** | [yibai4.gumroad.com/l/hrtmnw](https://yibai4.gumroad.com/l/hrtmnw) |
+| **Free Browser Tools (`28/28` EN/JP)** | [EN `/tools/`](https://yibai2175-ai.github.io/tools/) · [JP `/jp/tools/`](https://yibai2175-ai.github.io/jp/tools/) |
+| **Bundle `v6.4 Master` (`438` entries, `$135 → $45 w/ BUNDLE45`)** | [yibai4.gumroad.com/l/hrtmnw](https://yibai4.gumroad.com/l/hrtmnw) |
 
 ---
 
