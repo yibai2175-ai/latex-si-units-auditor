@@ -1,0 +1,94 @@
+name: "LaTeX SI Units Auditor"
+description: "Pure-Python 8-check auditor and deterministic auto-fixer for SI units & siunitx formatting in physics LaTeX."
+author: "Yibai Studio"
+
+inputs:
+  path:
+    description: "Path to a .tex file or directory containing .tex files."
+    required: false
+    default: "."
+  format:
+    description: "Output report format: text, json, or markdown."
+    required: false
+    default: "markdown"
+  fix:
+    description: "Set to 'true' to deterministically auto-fix SI unit issues in place."
+    required: false
+    default: "false"
+  fail-on-warn:
+    description: "Set to 'true' to fail when warning-only findings are emitted."
+    required: false
+    default: "false"
+  report-path:
+    description: "Path to write the JSON report artifact."
+    required: false
+    default: "si-units-report.json"
+  python-version:
+    description: "Python version to configure."
+    required: false
+    default: "3.12"
+
+outputs:
+  status:
+    description: "Overall audit verdict: pass, warn, or fail."
+    value: ${{ steps.run-audit.outputs.status }}
+  score:
+    description: "SI units hygiene score (0-100)."
+    value: ${{ steps.run-audit.outputs.score }}
+  report-json:
+    description: "Path to the generated JSON report file."
+    value: ${{ steps.run-audit.outputs.report-json }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Run latex-si-units-auditor
+      id: run-audit
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_FIX: ${{ inputs.fix }}
+        INPUT_FAIL_ON_WARN: ${{ inputs.fail-on-warn }}
+        INPUT_REPORT_PATH: ${{ inputs.report-path }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -uo pipefail
+        export PYTHONPATH="${ACTION_PATH}${PYTHONPATH:+:${PYTHONPATH}}"
+        FLAGS=()
+        if [[ "${INPUT_FIX}" == "true" ]]; then
+          FLAGS+=(--fix)
+        fi
+        if [[ "${INPUT_FAIL_ON_WARN}" == "true" ]]; then
+          FLAGS+=(--fail-on-warn)
+        fi
+
+        OVERALL=0
+        python3 -m si_auditor check "${INPUT_PATH}" --format json --output "${INPUT_REPORT_PATH}" "${FLAGS[@]}" || OVERALL=$?
+
+        if [[ "${INPUT_FORMAT}" == "markdown" && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          python3 -m si_auditor check "${INPUT_PATH}" --format markdown >> "${GITHUB_STEP_SUMMARY}" || true
+        elif [[ "${INPUT_FORMAT}" == "json" ]]; then
+          cat "${INPUT_REPORT_PATH}"
+        else
+          python3 -m si_auditor check "${INPUT_PATH}" --format "${INPUT_FORMAT}" || true
+        fi
+
+        SCORE=""
+        VERDICT=""
+        if [[ -f "${INPUT_REPORT_PATH}" ]]; then
+          read -r VERDICT SCORE < <(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("verdict","FAIL").lower(), d.get("score",0))' "${INPUT_REPORT_PATH}")
+        fi
+
+        if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+          echo "report-json=${INPUT_REPORT_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "status=${VERDICT:-fail}" >> "${GITHUB_OUTPUT}"
+          echo "score=${SCORE:-0}" >> "${GITHUB_OUTPUT}"
+        fi
+
+        exit "${OVERALL}"
