@@ -21,6 +21,16 @@ CHECK_ORDER: Tuple[str, ...] = (
 
 ALL_CHECK_CODES = CHECK_ORDER
 
+ADDITIVE_CHECK_ORDER: Tuple[str, ...] = (
+    "DEPRECATED_SIUNITX_V2",
+    "INVALID_SIUNITX_SYNTAX",
+    "NON_ASCII_UNIT",
+    "MISSING_NUMERIC_UNIT_SPACE",
+)
+
+ADDITIVE_CHECK_CODES = ADDITIVE_CHECK_ORDER
+ALL_EXTENDED_CHECK_CODES: Tuple[str, ...] = CHECK_ORDER + ADDITIVE_CHECK_ORDER
+
 CHECK_DESCRIPTIONS: Dict[str, str] = {
     "ITALIC_BARE_UNIT": "Bare SI unit in math mode rendered in italics instead of upright \\mathrm{...} or siunitx.",
     "MISSING_THIN_SPACE": "Missing thin space (\\,) between numeric value and \\mathrm{...} SI unit.",
@@ -30,6 +40,10 @@ CHECK_DESCRIPTIONS: Dict[str, str] = {
     "MIXED_SIUNITX_MACRO": "Legacy siunitx v2 macro (\\SI, \\si) mixed with modern v3 macro (\\qty, \\unit).",
     "CHAINED_SLASH_UNIT": "Malformed chained slash unit (e.g., m/s/s instead of m/s^2).",
     "MISSING_SIUNITX_PACKAGE": "siunitx macro used without \\usepackage{siunitx} in preamble.",
+    "DEPRECATED_SIUNITX_V2": "Standalone deprecated siunitx v2 macro (\\SI, \\si, \\SIrange, \\SIlist) migration advisory to v3.",
+    "INVALID_SIUNITX_SYNTAX": "Invalid or redundant \\qty/\\num/\\unit/\\numrange syntax (missing/empty arg, unit in \\num, wrapper, or \\num+\\unit).",
+    "NON_ASCII_UNIT": "Non-ASCII unit symbol (raw micro, degree/Celsius/Fahrenheit, angstrom, ohm) in active LaTeX.",
+    "MISSING_NUMERIC_UNIT_SPACE": "Numeric value directly glued to an SI unit without space (e.g., 10kg, 2.4GHz, 9.8m/s^2).",
 }
 
 # Unambiguous SI capitalization mistakes (exact token -> canonical SI token).
@@ -188,9 +202,23 @@ _SKIP_MACROS_1ARG = frozenset(
     }
 )
 
-_SIUNITX_MODERN = frozenset({"qty", "unit", "qtyrange", "qtylist"})
+# TeX dimension contexts outside math mode where glued lengths like 5mm / 3cm are valid.
+_TEX_DIM_MACROS_1ARG = frozenset(
+    {
+        "hspace", "vspace", "kern", "hskip", "vskip", "parbox", "makebox", "framebox",
+    }
+)
+_TEX_DIM_MACROS_2ARG = frozenset(
+    {
+        "setlength", "addtolength", "rule", "raisebox",
+    }
+)
+
+_SIUNITX_MODERN = frozenset({"qty", "unit", "qtyrange", "qtylist", "qtyproduct", "complexqty"})
 _SIUNITX_LEGACY = frozenset({"SI", "si", "SIrange", "SIlist"})
 _SIUNITX_ALL = _SIUNITX_MODERN | _SIUNITX_LEGACY
+_SIUNITX_NUM_MACROS = frozenset({"num", "numrange", "numlist", "numproduct", "complexnum", "ang"})
+_SIUNITX_PACKAGE_MACROS = _SIUNITX_ALL | _SIUNITX_NUM_MACROS
 _LEGACY_TO_MODERN: Dict[str, str] = {
     "SI": "qty",
     "si": "unit",
@@ -208,6 +236,22 @@ _UNIT_MACRO_ARG_COUNT: Dict[str, Tuple[int, int]] = {
     "SIrange": (3, 2),
     "qtylist": (2, 1),
     "SIlist": (2, 1),
+    "qtyproduct": (2, 1),
+    "complexqty": (2, 1),
+}
+
+_NUM_MACRO_ARG_COUNT: Dict[str, int] = {
+    "num": 1,
+    "numrange": 2,
+    "numlist": 1,
+    "numproduct": 1,
+    "complexnum": 1,
+    "ang": 1,
+}
+
+_ALL_SIUNITX_ARG_COUNT: Dict[str, int] = {
+    **{k: v[0] for k, v in _UNIT_MACRO_ARG_COUNT.items()},
+    **_NUM_MACRO_ARG_COUNT,
 }
 
 _SI_CASE_PATTERN = re.compile(
@@ -231,9 +275,44 @@ _PROSE_RAW_MU_PATTERN = re.compile(
     rf"(?<![A-Za-z\\])(?:mu[ \t]*(?P<base1>{_RAW_MU_SUFFIX_RE})|u(?P<base2>{_PROSE_MU_RE}))(?![A-Za-z])"
 )
 
+# Non-ASCII Unicode unit characters (escaped to keep source ASCII-clean).
+_UNICODE_MICRO_CHARS = "\u00b5\u03bc"  # micro sign, Greek small mu
+_UNICODE_OHM_CHARS = "\u2126\u03a9"  # ohm sign, Greek capital Omega
+_UNICODE_ANGSTROM_CHARS = "\u212b\u00c5"  # angstrom sign, Latin capital A with ring
+_UNICODE_MICRO_SUFFIXES = sorted(list(_MICRO_BASE_UNITS.keys()) + ["\u03a9", "\u2126"], key=len, reverse=True)
+_UNICODE_MICRO_SUFFIX_RE = "|".join(re.escape(k) for k in _UNICODE_MICRO_SUFFIXES)
+_UNICODE_MICRO_UNIT_RE = re.compile(
+    rf"(?<![A-Za-z\\])[{_UNICODE_MICRO_CHARS}][ \t]*(?P<base>{_UNICODE_MICRO_SUFFIX_RE})(?![A-Za-z])"
+)
+_UNICODE_TEMP_RE = re.compile(
+    r"(?:\u2103|\u00b0[ \t]*C|\u2109|\u00b0[ \t]*F)(?![A-Za-z])"
+)
+_UNICODE_ANGSTROM_RE = re.compile(rf"(?<![A-Za-z])[{_UNICODE_ANGSTROM_CHARS}](?![A-Za-z])")
+_UNICODE_OHM_UNIT_RE = re.compile(
+    rf"(?<![A-Za-z\\])(?P<prefix>[kKmMnNpPfFTG])?[{_UNICODE_OHM_CHARS}](?![A-Za-z])"
+)
+_UNICODE_DEGREE_RE = re.compile(r"\u00b0(?![CFcfA-Za-z])")
+
 # Number pattern for units in math/prose.
 _NUM_RE_STR = r"(?:(?:\d+\.\d+|\.\d+|\d+)(?:[eE][+-]?\d+)?(?:\s*\\times\s*10\^\{?[+-]?\d+\}?)?|10\^\{?[+-]?\d+\}?)"
 _NUM_OPT_PAREN_STR = rf"(?:{_NUM_RE_STR}(?:\(\d+\))?)"
+
+# Non-ASCII unit patterns WITH optional preceding numeric value (for clean math/prose fixes).
+_NON_ASCII_TEMP_WITH_NUM_RE = re.compile(
+    rf"(?:(?<![A-Za-z0-9_\\])(?P<num>{_NUM_OPT_PAREN_STR})(?P<sep>[ \t~]*))?(?P<sym>\u2103|\u00b0[ \t]*C|\u2109|\u00b0[ \t]*F)(?![A-Za-z])"
+)
+_NON_ASCII_ANGSTROM_WITH_NUM_RE = re.compile(
+    rf"(?:(?<![A-Za-z0-9_\\])(?P<num>{_NUM_OPT_PAREN_STR})(?P<sep>[ \t~]*))?(?<![A-Za-z])(?P<sym>[{_UNICODE_ANGSTROM_CHARS}])(?![A-Za-z])"
+)
+_NON_ASCII_MICRO_WITH_NUM_RE = re.compile(
+    rf"(?:(?<![A-Za-z0-9_\\])(?P<num>{_NUM_OPT_PAREN_STR})(?P<sep>[ \t~]*))?(?<![A-Za-z\\])(?P<sym>[{_UNICODE_MICRO_CHARS}][ \t]*(?P<base>{_UNICODE_MICRO_SUFFIX_RE}))(?![A-Za-z])"
+)
+_NON_ASCII_OHM_WITH_NUM_RE = re.compile(
+    rf"(?:(?<![A-Za-z0-9_\\])(?P<num>{_NUM_OPT_PAREN_STR})(?P<sep>[ \t~]*))?(?<![A-Za-z\\])(?P<sym>(?P<prefix>[kKmMnNpPfFTG])?[{_UNICODE_OHM_CHARS}])(?![A-Za-z])"
+)
+_NON_ASCII_DEGREE_WITH_NUM_RE = re.compile(
+    rf"(?<![A-Za-z0-9_\\])(?P<num>{_NUM_OPT_PAREN_STR})(?P<sep>[ \t~]*)(?P<sym>\u00b0)(?![CFcfA-Za-z])"
+)
 
 # Chained slash patterns:
 # 1) Repeated trailing denominator: m/s/s -> m/s^2, N/m/m -> N/m^2
@@ -257,6 +336,43 @@ _BARE_UNIT_IN_MATH_RE = re.compile(
     rf"(?P<num>{_NUM_OPT_PAREN_STR})(?P<sep>(?:[ \t]+|~|\\[ \t])|(?:\\,))(?P<unit>(?:mu[ \t]+(?:{_RAW_MU_SUFFIX_RE})|{_UNIT_EXPR_BODY}))(?![A-Za-z0-9_])"
 )
 
+# Glued numeric-unit traps (MISSING_NUMERIC_UNIT_SPACE) without any space.
+_GLUED_EXCLUDED_MATH = _SINGLE_LETTER_UNITS | frozenset({"pc", "cd"})
+_GLUED_MATH_UNITS = sorted(
+    (_KNOWN_UNIT_ATOMS - _GLUED_EXCLUDED_MATH)
+    | set(SI_CASE_FIXES.keys())
+    | set(INFORMAL_UNIT_FIXES.keys())
+    | {f"u{k}" for k in _MICRO_BASE_UNITS if not k.startswith("\\") and k not in {"s", "l"}}
+    | {f"mu{k}" for k in _MICRO_BASE_UNITS if not k.startswith("\\")},
+    key=len,
+    reverse=True,
+)
+_GLUED_MATH_ALT = "|".join(re.escape(u) for u in _GLUED_MATH_UNITS)
+_GLUED_UNIT_MATH_RE = re.compile(
+    rf"(?<![A-Za-z0-9_\\#])(?P<num>{_NUM_OPT_PAREN_STR})(?P<unit>(?:{_GLUED_MATH_ALT})(?:/(?:{_ATOM_ALT})(?:\^\{{\s*[+-]?\d+\s*\}}|\^[+-]?\d+)?)*|(?:{_ATOM_ALT})(?:/(?:{_ATOM_ALT})(?:\^\{{\s*[+-]?\d+\s*\}}|\^[+-]?\d+)?)+)(?![A-Za-z0-9_])"
+)
+
+_GLUED_PROSE_EXCLUDE = _SINGLE_LETTER_UNITS | frozenset(
+    {
+        "pc", "cd", "cm", "mm", "in", "pt", "bp", "dd", "cc", "em", "ex", "sp", "px",
+        "min", "bar", "atm", "bit", "byte", "yr", "au", "ly", "mol", "sr", "rad",
+        "kat", "lm", "lx", "Gy", "Sv", "Bq", "Wb", "dB", "rpm", "deg", "sec", "secs",
+    }
+)
+_GLUED_PROSE_UNITS = sorted(
+    (_KNOWN_UNIT_ATOMS - _GLUED_PROSE_EXCLUDE)
+    | (set(SI_CASE_FIXES.keys()) - {"Cm"})
+    | {"amps", "volts", "ohms", "micron", "microns"}
+    | {f"u{k}" for k in _PROSE_MU_SUFFIXES if not k.startswith("\\")}
+    | {f"mu{k}" for k in _RAW_MU_SUFFIXES if not k.startswith("\\")},
+    key=len,
+    reverse=True,
+)
+_GLUED_PROSE_ALT = "|".join(re.escape(u) for u in _GLUED_PROSE_UNITS)
+_GLUED_UNIT_PROSE_RE = re.compile(
+    rf"(?<![A-Za-z0-9_\\#])(?P<num>{_NUM_OPT_PAREN_STR})(?P<unit>{_GLUED_PROSE_ALT})(?![A-Za-z0-9_])"
+)
+
 # Prose unit regex for obvious unit mistakes after a number outside math.
 _PROSE_SLOPPY_ATOMS = sorted(
     set(SI_CASE_FIXES.keys())
@@ -269,6 +385,29 @@ _PROSE_SLOPPY_ATOMS = sorted(
 _PROSE_SLOPPY_RE = re.compile(
     rf"(?<![\\A-Za-z])(?P<num>{_NUM_OPT_PAREN_STR})(?P<sep>[ \t]+|~)(?P<unit>(?:mu[ \t]+(?:{_RAW_MU_SUFFIX_RE})|(?:{'|'.join(re.escape(a) for a in _PROSE_SLOPPY_ATOMS)})|[A-Za-z]+/[A-Za-z]+/[A-Za-z]+(?:\^\{{\d+\}}|\^\d+)?))(?![A-Za-z0-9_])"
 )
+
+# Unit payload detection inside \num{...} (INVALID_SIUNITX_SYNTAX).
+_NUM_ARG_UNIT_ATOMS = sorted(
+    (_KNOWN_UNIT_ATOMS - frozenset({"d", "h"}))
+    | set(SI_CASE_FIXES.keys())
+    | set(INFORMAL_UNIT_FIXES.keys())
+    | {f"u{k}" for k in _MICRO_BASE_UNITS if not k.startswith("\\")}
+    | {f"mu{k}" for k in _MICRO_BASE_UNITS if not k.startswith("\\")},
+    key=len,
+    reverse=True,
+)
+_NUM_ARG_UNICODE_ALT = (
+    rf"(?:[{_UNICODE_MICRO_CHARS}][ \t]*(?:{_UNICODE_MICRO_SUFFIX_RE})"
+    rf"|\u00b0[ \t]*[CF]?"
+    rf"|[{_UNICODE_ANGSTROM_CHARS}{_UNICODE_OHM_CHARS}\u2103\u2109])"
+)
+_NUM_ARG_UNIT_SPACE_RE = re.compile(
+    rf"(?:[ \t~]+|\\,|\\thinspace)(?:{'|'.join(re.escape(a) for a in _NUM_ARG_UNIT_ATOMS)}|{_NUM_ARG_UNICODE_ALT})(?![A-Za-z0-9_])"
+)
+_NUM_ARG_UNIT_GLUED_RE = re.compile(
+    rf"(?<=\d)(?:{_GLUED_MATH_ALT}|{_NUM_ARG_UNICODE_ALT})(?![A-Za-z0-9_])"
+)
+_NUM_ARG_MACRO_UNIT_RE = re.compile(r"\\(?:mathrm|unit|si|qty|SI|micro|ohm|degree|degreeCelsius)\b")
 
 # Missing thin space between a number and \mathrm{...}
 _NUM_BEFORE_MATHRM_RE = re.compile(
@@ -686,7 +825,11 @@ def _fix_chained_slash(expr: str, siunitx: bool) -> Tuple[str, bool]:
     return out, changed
 
 
-def _fix_unit_payload(expr: str, siunitx: bool) -> Tuple[str, List[Tuple[str, int, str]]]:
+def _fix_unit_payload(
+    expr: str,
+    siunitx: bool,
+    inside_mathrm: bool = False,
+) -> Tuple[str, List[Tuple[str, int, str]]]:
     """Normalize a single unit payload (inside siunitx arg, \\mathrm{}, or bare unit).
 
     Returns (fixed_expr, list of (check_code, rel_offset, description)).
@@ -700,7 +843,67 @@ def _fix_unit_payload(expr: str, siunitx: bool) -> Tuple[str, List[Tuple[str, in
         issues.append(("CHAINED_SLASH_UNIT", 0, f"Malformed chained slash unit '{out}' -> '{chained_out}'."))
         out = chained_out
 
-    # 2) SI_CASE_ERROR
+    # 2) NON_ASCII_UNIT inside unit payload (handle micro+ohm before bare ohm, temp before bare degree)
+    def repl_umicro(m: re.Match[str]) -> str:
+        base = m.group("base")
+        if base in ("\u03a9", "\u2126"):
+            math_suf, si_unit = (r"\Omega", r"\ohm")
+        else:
+            math_suf, si_unit = _MICRO_BASE_UNITS[base]
+        fixed = rf"\micro{si_unit}" if siunitx else rf"\mu {math_suf}"
+        issues.append(("NON_ASCII_UNIT", m.start(), f"Non-ASCII micro unit '{m.group(0)}' -> '{fixed}'."))
+        return fixed
+
+    out = _UNICODE_MICRO_UNIT_RE.sub(repl_umicro, out)
+
+    def repl_utemp(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        is_c = tok == "\u2103" or tok.endswith("C")
+        if siunitx:
+            fixed = r"\degreeCelsius" if is_c else r"^{\circ}\mathrm{F}"
+        elif inside_mathrm:
+            fixed = r"^{\circ}C" if is_c else r"^{\circ}F"
+        else:
+            fixed = r"^{\circ}\mathrm{C}" if is_c else r"^{\circ}\mathrm{F}"
+        issues.append(("NON_ASCII_UNIT", m.start(), f"Non-ASCII temperature unit '{tok}' -> '{fixed}'."))
+        return fixed
+
+    out = _UNICODE_TEMP_RE.sub(repl_utemp, out)
+
+    def repl_uangstrom(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        if siunitx:
+            fixed = r"\text{\AA}"
+        elif inside_mathrm:
+            fixed = r"\AA"
+        else:
+            fixed = r"\mathrm{\AA}"
+        issues.append(("NON_ASCII_UNIT", m.start(), f"Non-ASCII angstrom symbol '{tok}' -> '{fixed}'."))
+        return fixed
+
+    out = _UNICODE_ANGSTROM_RE.sub(repl_uangstrom, out)
+
+    def repl_uohm(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        prefix = m.group("prefix") or ""
+        if siunitx:
+            fixed = rf"{prefix}\ohm"
+        else:
+            fixed = rf"{prefix}\Omega"
+        issues.append(("NON_ASCII_UNIT", m.start(), f"Non-ASCII ohm symbol '{tok}' -> '{fixed}'."))
+        return fixed
+
+    out = _UNICODE_OHM_UNIT_RE.sub(repl_uohm, out)
+
+    def repl_udeg(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        fixed = r"\degree" if siunitx else r"^{\circ}"
+        issues.append(("NON_ASCII_UNIT", m.start(), f"Non-ASCII degree symbol '{tok}' -> '{fixed}'."))
+        return fixed
+
+    out = _UNICODE_DEGREE_RE.sub(repl_udeg, out)
+
+    # 3) SI_CASE_ERROR
     def repl_case(m: re.Match[str]) -> str:
         tok = m.group(1)
         fixed = SI_CASE_FIXES[tok]
@@ -709,7 +912,7 @@ def _fix_unit_payload(expr: str, siunitx: bool) -> Tuple[str, List[Tuple[str, in
 
     out = _SI_CASE_PATTERN.sub(repl_case, out)
 
-    # 3) DEPRECATED_INFORMAL_UNIT
+    # 4) DEPRECATED_INFORMAL_UNIT
     def repl_informal(m: re.Match[str]) -> str:
         tok = m.group(1)
         math_rep, si_rep = INFORMAL_UNIT_FIXES[tok]
@@ -719,7 +922,7 @@ def _fix_unit_payload(expr: str, siunitx: bool) -> Tuple[str, List[Tuple[str, in
 
     out = _INFORMAL_PATTERN.sub(repl_informal, out)
 
-    # 4) RAW_MU_UNIT
+    # 5) RAW_MU_UNIT
     def repl_mu(m: re.Match[str]) -> str:
         base = m.group("base")
         math_suf, si_unit = _MICRO_BASE_UNITS[base]
@@ -729,6 +932,67 @@ def _fix_unit_payload(expr: str, siunitx: bool) -> Tuple[str, List[Tuple[str, in
 
     out = _RAW_MU_PATTERN.sub(repl_mu, out)
     return out, issues
+
+
+def _find_tex_dim_spans(masked: str) -> List[Tuple[int, int]]:
+    """Return spans containing TeX dimension commands/keys where 5mm/3cm are valid lengths."""
+    spans: List[Tuple[int, int]] = []
+    n = len(masked)
+
+    for macro_set, argc in ((_TEX_DIM_MACROS_1ARG, 1), (_TEX_DIM_MACROS_2ARG, 2)):
+        pat = re.compile(r"\\(" + "|".join(sorted(macro_set, key=len, reverse=True)) + r")\*?(?![A-Za-z])")
+        for m in pat.finditer(masked):
+            pos = m.end()
+            while pos < n and masked[pos] in " \t":
+                pos += 1
+            if pos < n and masked[pos] == "[":
+                b_end = _find_matching_bracket(masked, pos)
+                if b_end != -1:
+                    pos = b_end + 1
+            for _ in range(argc):
+                while pos < n and masked[pos] in " \t":
+                    pos += 1
+                if pos < n and masked[pos] == "{":
+                    c_end = _find_matching_brace(masked, pos)
+                    if c_end != -1:
+                        pos = c_end + 1
+                        continue
+                break
+            spans.append((m.start(), pos))
+
+    # Key=value dimension options (e.g. width=5cm, height=3mm, margin=2cm).
+    kv_pat = re.compile(
+        r"\b(?:width|height|depth|margin|left|right|top|bottom|inner|outer|headheight|footskip|columnsep|tabcolsep|arraystretch|baselineskip|textwidth|linewidth|xshift|yshift|node distance)\s*=\s*[-+]?(?:\d+\.\d+|\.\d+|\d+)(?:cm|mm|in|pt|pc|bp|dd|cc|em|ex|sp)\b"
+    )
+    for m in kv_pat.finditer(masked):
+        spans.append((m.start(), m.end()))
+
+    # Tabular column specs like p{3cm}, m{2.5cm}, b{4cm}.
+    col_pat = re.compile(r"(?<![A-Za-z\\])[pmb]\{\s*\d+(?:\.\d+)?(?:cm|mm|in|pt|pc|bp|em|ex)\s*\}")
+    for m in col_pat.finditer(masked):
+        spans.append((m.start(), m.end()))
+
+    return spans
+
+
+def _is_macro_definition_target(masked: str, start: int) -> bool:
+    """True when a macro name at `start` is being defined via \\newcommand{\\foo} etc."""
+    prefix = masked[max(0, start - 32) : start]
+    return bool(re.search(r"\\(?:re|provide)?newcommand\*?\s*\{\s*$", prefix))
+
+
+def _num_arg_contains_unit(raw_num: str) -> bool:
+    """Return True if a \\num{...} argument appears to contain a physical unit."""
+    cleaned = raw_num.strip()
+    if not cleaned:
+        return False
+    if _NUM_ARG_MACRO_UNIT_RE.search(cleaned):
+        return True
+    if _NUM_ARG_UNIT_SPACE_RE.search(cleaned):
+        return True
+    if _NUM_ARG_UNIT_GLUED_RE.search(cleaned):
+        return True
+    return False
 
 
 def _normalize_bare_unit_token(unit_tok: str) -> Tuple[str, List[str]]:
@@ -782,7 +1046,7 @@ def _build_report(target: str, findings: List[Finding]) -> AuditReport:
         sev_by_code.setdefault(f.code, []).append(f.severity)
         if f.severity == "ERROR":
             errors += 1
-        else:
+        elif f.severity == "WARN":
             warnings += 1
 
     checks: List[CheckSummary] = []
@@ -807,7 +1071,31 @@ def _build_report(target: str, findings: List[Finding]) -> AuditReport:
             )
         )
 
-    score = int(round(score_sum / len(CHECK_ORDER)))
+    score_count = len(CHECK_ORDER)
+    for code in ADDITIVE_CHECK_ORDER:
+        if counts.get(code, 0) == 0:
+            continue
+        sevs = sev_by_code[code]
+        if "ERROR" in sevs:
+            status = "FAIL"
+            score_sum += 0
+            score_count += 1
+        elif "WARN" in sevs:
+            status = "WARN"
+            score_sum += 70
+            score_count += 1
+        else:
+            status = "INFO"
+        checks.append(
+            CheckSummary(
+                code=code,
+                status=status,
+                count=counts[code],
+                description=CHECK_DESCRIPTIONS[code],
+            )
+        )
+
+    score = int(round(score_sum / score_count))
     if errors > 0:
         verdict = "FAIL"
     elif warnings > 0:
@@ -828,11 +1116,13 @@ def _build_report(target: str, findings: List[Finding]) -> AuditReport:
 
 
 def _analyze_and_optionally_fix(text: str, filename: str = "<input>") -> Tuple[AuditReport, str]:
-    """Run all 8 checks and compute a single deterministic auto-fix result."""
+    """Run all 8 core checks plus additive siunitx v3 / physics unit hygiene checks."""
     comments_masked = _mask_comments_only(text)
     masked = _mask_non_code(text)
     findings: List[Finding] = []
     edits: List[Tuple[int, int, str]] = []
+    handled_spans: List[Tuple[int, int]] = []
+    syntax_edit_spans: List[Tuple[int, int]] = []
 
     def add_finding(code: str, offset: int, message: str, suggestion: str = "", severity: str = "ERROR") -> None:
         line, col = _line_col(text, offset)
@@ -849,15 +1139,18 @@ def _analyze_and_optionally_fix(text: str, filename: str = "<input>") -> Tuple[A
             )
         )
 
-    # Extract siunitx macro calls.
+    # Extract siunitx unit and numeric macro calls.
     siunitx_arg_counts = {k: v[0] for k, v in _UNIT_MACRO_ARG_COUNT.items()}
     si_calls = _extract_macro_calls(masked, _SIUNITX_ALL, siunitx_arg_counts)
     si_spans = [(c.start, c.end) for c in si_calls]
+    num_calls = _extract_macro_calls(masked, _SIUNITX_NUM_MACROS, _NUM_MACRO_ARG_COUNT)
+    num_spans = [(c.start, c.end) for c in num_calls]
+    all_si_pkg_calls = sorted(si_calls + num_calls, key=lambda c: c.start)
 
     # Check 8: MISSING_SIUNITX_PACKAGE
     has_siunitx_pkg = bool(_PACKAGE_SIUNITX_RE.search(comments_masked))
-    if si_calls and not has_siunitx_pkg:
-        first_call = si_calls[0]
+    if all_si_pkg_calls and not has_siunitx_pkg:
+        first_call = all_si_pkg_calls[0]
         add_finding(
             "MISSING_SIUNITX_PACKAGE",
             first_call.start,
@@ -881,7 +1174,7 @@ def _analyze_and_optionally_fix(text: str, filename: str = "<input>") -> Tuple[A
                 else:
                     edits.append((0, 0, "\\usepackage{siunitx}\n"))
 
-    # Check 6: MIXED_SIUNITX_MACRO
+    # Check 6: MIXED_SIUNITX_MACRO (and standalone DEPRECATED_SIUNITX_V2 INFO advisory)
     modern_calls = [c for c in si_calls if c.name in _SIUNITX_MODERN]
     legacy_calls = [c for c in si_calls if c.name in _SIUNITX_LEGACY]
     if modern_calls and legacy_calls:
@@ -894,15 +1187,208 @@ def _analyze_and_optionally_fix(text: str, filename: str = "<input>") -> Tuple[A
                 f"\\{modern_name}",
             )
             edits.append((lc.start, lc.name_end, f"\\{modern_name}"))
+    elif legacy_calls:
+        for lc in legacy_calls:
+            modern_name = _LEGACY_TO_MODERN[lc.name]
+            add_finding(
+                "DEPRECATED_SIUNITX_V2",
+                lc.start,
+                f"Deprecated siunitx v2 macro '\\{lc.name}'; consider migrating to v3 '\\{modern_name}'.",
+                f"\\{modern_name}",
+                severity="INFO",
+            )
 
-    # Check unit payloads inside siunitx macros.
+    # Additive Check: INVALID_SIUNITX_SYNTAX (missing mandatory args)
+    valid_call_starts = {c.start for c in all_si_pkg_calls}
+    all_si_names = sorted(_ALL_SIUNITX_ARG_COUNT.keys(), key=len, reverse=True)
+    incomplete_pat = re.compile(r"\\(" + "|".join(re.escape(x) for x in all_si_names) + r")(?![A-Za-z])")
+    n_len = len(masked)
+    for m in incomplete_pat.finditer(masked):
+        if m.start() in valid_call_starts:
+            continue
+        if _is_inside_spans(m.start(), m.end(), si_spans) or _is_inside_spans(m.start(), m.end(), num_spans):
+            continue
+        if _is_macro_definition_target(masked, m.start()):
+            continue
+        name = m.group(1)
+        expected = _ALL_SIUNITX_ARG_COUNT[name]
+        pos = m.end()
+        while pos < n_len and masked[pos] in " \t":
+            pos += 1
+        if pos < n_len and masked[pos] == "[":
+            b_end = _find_matching_bracket(masked, pos)
+            if b_end == -1:
+                add_finding(
+                    "INVALID_SIUNITX_SYNTAX",
+                    m.start(),
+                    f"Unclosed optional argument '[' in '\\{name}'.",
+                    f"\\{name}[...]",
+                )
+                continue
+            pos = b_end + 1
+        found_args: List[str] = []
+        unclosed = False
+        while len(found_args) < expected:
+            while pos < n_len and masked[pos] in " \t":
+                pos += 1
+            if pos >= n_len or masked[pos] != "{":
+                break
+            c_end = _find_matching_brace(masked, pos)
+            if c_end == -1:
+                unclosed = True
+                break
+            found_args.append(text[pos + 1 : c_end])
+            pos = c_end + 1
+        if unclosed:
+            add_finding(
+                "INVALID_SIUNITX_SYNTAX",
+                m.start(),
+                f"Unclosed '{{' argument in '\\{name}'.",
+                f"\\{name}{{...}}",
+            )
+            syntax_edit_spans.append((m.start(), pos))
+        elif len(found_args) < expected:
+            suggestion = f"\\{name}" + "".join("{...}" for _ in range(expected))
+            if name in ("qty", "SI") and len(found_args) == 1:
+                parts = re.match(r"^\s*(" + _NUM_OPT_PAREN_STR + r")\s+(.+?)\s*$", found_args[0])
+                if parts:
+                    target_macro = "qty" if name == "qty" else "SI"
+                    suggestion = f"\\{target_macro}{{{parts.group(1)}}}{{{parts.group(2)}}}"
+            add_finding(
+                "INVALID_SIUNITX_SYNTAX",
+                m.start(),
+                f"Macro '\\{name}' requires {expected} mandatory argument(s), found {len(found_args)}.",
+                suggestion,
+            )
+            syntax_edit_spans.append((m.start(), pos))
+
+    # Additive Check: INVALID_SIUNITX_SYNTAX (empty args & unit inside \num & nested/delimited unit args)
+    for call in all_si_pkg_calls:
+        for idx, (a_start, a_end) in enumerate(call.args):
+            if text[a_start:a_end].strip() == "":
+                add_finding(
+                    "INVALID_SIUNITX_SYNTAX",
+                    a_start,
+                    f"Empty mandatory argument #{idx + 1} in '\\{call.name}'.",
+                    f"\\{call.name}{{...}}",
+                )
+                syntax_edit_spans.append((call.start, call.end))
+
+    for call in num_calls:
+        if call.name == "num" and call.args:
+            a_start, a_end = call.args[0]
+            raw_num = text[a_start:a_end]
+            if _num_arg_contains_unit(raw_num):
+                add_finding(
+                    "INVALID_SIUNITX_SYNTAX",
+                    call.start,
+                    f"Unit expression found inside '\\num{{{raw_num}}}'; use '\\qty{{value}}{{unit}}' instead.",
+                    r"\qty{value}{unit}",
+                )
+                syntax_edit_spans.append((call.start, call.end))
+
+    # Additive Check: INVALID_SIUNITX_SYNTAX (adjacent \num/\numrange + \unit/\si/\mathrm)
+    for call in num_calls:
+        if call.name not in ("num", "numrange"):
+            continue
+        pos = call.end
+        while pos < n_len and masked[pos] in " \t~":
+            pos += 1
+        if masked.startswith(r"\,", pos):
+            pos += 2
+            while pos < n_len and masked[pos] in " \t~":
+                pos += 1
+        adj_m = re.match(r"\\(unit|si|mathrm)(?![A-Za-z])", masked[pos:])
+        if not adj_m:
+            continue
+        adj_name = adj_m.group(1)
+        brace_pos = pos + adj_m.end()
+        while brace_pos < n_len and masked[brace_pos] in " \t":
+            brace_pos += 1
+        if brace_pos >= n_len or masked[brace_pos] != "{":
+            continue
+        c_end = _find_matching_brace(masked, brace_pos)
+        if c_end == -1:
+            continue
+        adj_unit = text[brace_pos + 1 : c_end]
+        if adj_name == "mathrm" and not _looks_like_unit_expr(adj_unit):
+            continue
+        if call.name == "num":
+            val_txt = text[call.args[0][0] : call.args[0][1]]
+            fixed_adj, _ = _fix_unit_payload(adj_unit, siunitx=True)
+            sug = f"\\qty{{{val_txt}}}{{{fixed_adj}}}"
+            add_finding(
+                "INVALID_SIUNITX_SYNTAX",
+                call.start,
+                f"Adjacent '\\num' + '\\{adj_name}' should be combined into '\\qty'.",
+                sug,
+                severity="WARN",
+            )
+            edits.append((call.start, c_end + 1, sug))
+            syntax_edit_spans.append((call.start, c_end + 1))
+        else:
+            v1 = text[call.args[0][0] : call.args[0][1]]
+            v2 = text[call.args[1][0] : call.args[1][1]]
+            fixed_adj, _ = _fix_unit_payload(adj_unit, siunitx=True)
+            sug = f"\\qtyrange{{{v1}}}{{{v2}}}{{{fixed_adj}}}"
+            add_finding(
+                "INVALID_SIUNITX_SYNTAX",
+                call.start,
+                f"Adjacent '\\numrange' + '\\{adj_name}' should be combined into '\\qtyrange'.",
+                sug,
+                severity="WARN",
+            )
+            edits.append((call.start, c_end + 1, sug))
+            syntax_edit_spans.append((call.start, c_end + 1))
+
+    # Check unit payloads inside siunitx macros (plus INVALID_SIUNITX_SYNTAX inside unit arg).
     for call in si_calls:
         unit_idx = _UNIT_MACRO_ARG_COUNT[call.name][1]
         u_start, u_end = call.args[unit_idx]
         raw_unit = text[u_start:u_end]
+        stripped_unit = raw_unit.strip()
+        if not stripped_unit:
+            continue
+        # Detect '$' math delimiters inside siunitx unit arg.
+        if re.search(r"(?<!\\)\$", raw_unit):
+            unwrapped = re.sub(r"(?<!\\)\$", "", raw_unit).strip()
+            add_finding(
+                "INVALID_SIUNITX_SYNTAX",
+                u_start,
+                f"Math delimiter '$' inside '\\{call.name}' unit argument '{raw_unit}'.",
+                unwrapped,
+            )
+            edits.append((u_start, u_end, unwrapped))
+            syntax_edit_spans.append((u_start, u_end))
+            continue
+        # Detect nested siunitx macro inside unit arg.
+        if re.search(r"\\(?:qty|SI|qtyrange|SIrange|qtylist|SIlist|unit|si|num)\b", raw_unit):
+            add_finding(
+                "INVALID_SIUNITX_SYNTAX",
+                u_start,
+                f"Nested siunitx macro inside '\\{call.name}' unit argument '{raw_unit}'.",
+            )
+            syntax_edit_spans.append((u_start, u_end))
+            continue
+        # Detect \mathrm{...} / \text{...} wrapper inside siunitx unit arg.
+        wrap_m = re.match(r"^\s*\\(?:mathrm|text|textup|textrm)\{([^{}]*)\}\s*$", raw_unit)
+        if wrap_m and wrap_m.group(1).strip() != r"\AA":
+            inner = wrap_m.group(1)
+            fixed_inner, _ = _fix_unit_payload(inner, siunitx=True)
+            add_finding(
+                "INVALID_SIUNITX_SYNTAX",
+                u_start,
+                f"Redundant '\\mathrm'/'\\text' wrapper inside '\\{call.name}' unit argument.",
+                fixed_inner,
+            )
+            edits.append((u_start, u_end, fixed_inner))
+            syntax_edit_spans.append((u_start, u_end))
+            continue
+
         fixed_unit, sub_issues = _fix_unit_payload(raw_unit, siunitx=True)
         for code, rel, msg in sub_issues:
-            add_finding(code, u_start + rel, msg, fixed_unit)
+            sev = "WARN" if code == "NON_ASCII_UNIT" else "ERROR"
+            add_finding(code, u_start + rel, msg, fixed_unit, severity=sev)
         if fixed_unit != raw_unit:
             edits.append((u_start, u_end, fixed_unit))
 
@@ -910,35 +1396,144 @@ def _analyze_and_optionally_fix(text: str, filename: str = "<input>") -> Tuple[A
     mathrm_calls = [
         c
         for c in _extract_macro_calls(masked, ("mathrm", "text", "textup", "textrm"), {"mathrm": 1, "text": 1, "textup": 1, "textrm": 1})
-        if not _overlaps_spans(c.start, c.end, si_spans)
+        if not _overlaps_spans(c.start, c.end, si_spans) and not _overlaps_spans(c.start, c.end, syntax_edit_spans)
     ]
     mathrm_spans = [(c.start, c.end) for c in mathrm_calls]
 
-    # Check payloads inside \mathrm{...} / \text{...} when they look like units.
+    # Check payloads inside \mathrm{...} / \text{...} when they look like units (or contain non-ASCII unit symbols).
     for call in mathrm_calls:
         u_start, u_end = call.args[0]
         raw_unit = text[u_start:u_end]
-        if not _looks_like_unit_expr(raw_unit):
+        has_unicode_unit = bool(
+            _UNICODE_MICRO_UNIT_RE.search(raw_unit)
+            or _UNICODE_TEMP_RE.search(raw_unit)
+            or _UNICODE_ANGSTROM_RE.search(raw_unit)
+            or _UNICODE_OHM_UNIT_RE.search(raw_unit)
+            or _UNICODE_DEGREE_RE.search(raw_unit)
+        )
+        if not has_unicode_unit and not _looks_like_unit_expr(raw_unit):
             continue
-        fixed_unit, sub_issues = _fix_unit_payload(raw_unit, siunitx=False)
+        fixed_unit, sub_issues = _fix_unit_payload(raw_unit, siunitx=False, inside_mathrm=True)
         for code, rel, msg in sub_issues:
-            add_finding(code, u_start + rel, msg, r"^{\circ}" if fixed_unit == r"^{\circ}" else rf"\mathrm{{{fixed_unit}}}")
+            sev = "WARN" if code == "NON_ASCII_UNIT" else "ERROR"
+            add_finding(
+                code,
+                u_start + rel,
+                msg,
+                r"^{\circ}" if fixed_unit == r"^{\circ}" else rf"\mathrm{{{fixed_unit}}}",
+                severity=sev,
+            )
         if fixed_unit != raw_unit:
             if fixed_unit == r"^{\circ}":
                 edits.append((call.start, call.end, r"^{\circ}"))
             else:
                 edits.append((u_start, u_end, fixed_unit))
 
-    # Check math spans for MISSING_THIN_SPACE and ITALIC_BARE_UNIT (plus embedded issues).
+    # Locate math spans and body start.
     math_spans = _find_math_spans(masked)
-    math_inner_ranges = [(i_s, i_e) for _, _, i_s, i_e in math_spans]
+    math_outer_spans = [(s, e) for s, e, _, _ in math_spans]
+    body_start = 0
+    bd_m = _BEGIN_DOC_RE.search(masked)
+    if bd_m:
+        body_start = bd_m.end()
 
+    # Additive Check: NON_ASCII_UNIT in math spans and prose body (outside siunitx / \mathrm / comments / verbatim).
+    non_ascii_spans: List[Tuple[int, int]] = []
+
+    def _scan_non_ascii_segment(seg_start: int, seg_end: int, in_math: bool) -> None:
+        seg = masked[seg_start:seg_end]
+        local_blocked = si_spans + num_spans + mathrm_spans + syntax_edit_spans + non_ascii_spans
+
+        def emit_unicode(m_obj: re.Match[str], msg: str, repl: str) -> None:
+            s_abs = seg_start + m_obj.start()
+            e_abs = seg_start + m_obj.end()
+            if _overlaps_spans(s_abs, e_abs, local_blocked) or _overlaps_spans(s_abs, e_abs, non_ascii_spans):
+                return
+            add_finding("NON_ASCII_UNIT", s_abs, msg, repl, severity="WARN")
+            edits.append((s_abs, e_abs, repl))
+            non_ascii_spans.append((s_abs, e_abs))
+
+        # 1) Micro + unit (e.g. 1.5 µm, μΩ)
+        for m in _NON_ASCII_MICRO_WITH_NUM_RE.finditer(seg):
+            base = m.group("base")
+            math_suf, _ = _MICRO_BASE_UNITS[base] if base in _MICRO_BASE_UNITS else (r"\Omega", r"\ohm")
+            num_s = m.group("num")
+            if num_s:
+                core = rf"{num_s}\,\mathrm{{\mu {math_suf}}}"
+                repl = core if in_math else f"${core}$"
+            else:
+                repl = rf"\mathrm{{\mu {math_suf}}}" if in_math else rf"$\mathrm{{\mu {math_suf}}}$"
+            emit_unicode(m, f"Non-ASCII micro unit '{m.group(0)}' should use ASCII LaTeX '\\mu'.", repl)
+
+        # 2) Temperature (°C, ℃, °F, ℉)
+        for m in _NON_ASCII_TEMP_WITH_NUM_RE.finditer(seg):
+            sym = m.group("sym")
+            is_c = sym == "\u2103" or sym.endswith("C")
+            unit_tex = r"^{\circ}\mathrm{C}" if is_c else r"^{\circ}\mathrm{F}"
+            num_s = m.group("num")
+            if num_s:
+                core = rf"{num_s}\,{unit_tex}"
+                repl = core if in_math else f"${core}$"
+            else:
+                repl = unit_tex if in_math else f"${unit_tex}$"
+            emit_unicode(m, f"Non-ASCII temperature unit '{m.group(0)}' should use ASCII LaTeX '{unit_tex}'.", repl)
+
+        # 3) Angstrom (Å, Å)
+        for m in _NON_ASCII_ANGSTROM_WITH_NUM_RE.finditer(seg):
+            num_s = m.group("num")
+            if num_s:
+                core = rf"{num_s}\,\mathrm{{\AA}}"
+                repl = core if in_math else f"${core}$"
+            else:
+                repl = r"\mathrm{\AA}" if in_math else r"$\mathrm{\AA}$"
+            emit_unicode(m, f"Non-ASCII angstrom symbol '{m.group(0)}' should use ASCII LaTeX '\\AA'.", repl)
+
+        # 4) Ohm (Ω, Ω) — require number, SI prefix, or dedicated Ohm sign U+2126 to avoid math sets like x \in Ω.
+        for m in _NON_ASCII_OHM_WITH_NUM_RE.finditer(seg):
+            num_s = m.group("num")
+            prefix = m.group("prefix") or ""
+            sym = m.group("sym")
+            if not num_s and not prefix and "\u2126" not in sym:
+                continue
+            if num_s:
+                core = rf"{num_s}\,\mathrm{{{prefix}\Omega}}"
+                repl = core if in_math else f"${core}$"
+            else:
+                repl = rf"\mathrm{{{prefix}\Omega}}" if in_math else rf"$\mathrm{{{prefix}\Omega}}$"
+            emit_unicode(m, f"Non-ASCII ohm symbol '{m.group(0)}' should use ASCII LaTeX '\\Omega'.", repl)
+
+        # 5) Bare degree after number (45°)
+        for m in _NON_ASCII_DEGREE_WITH_NUM_RE.finditer(seg):
+            num_s = m.group("num")
+            core = rf"{num_s}^{{\circ}}"
+            repl = core if in_math else f"${core}$"
+            emit_unicode(m, f"Non-ASCII degree symbol '{m.group(0)}' should use ASCII LaTeX '^{{\\circ}}'.", repl)
+
+    for _, _, m_start, m_end in math_spans:
+        _scan_non_ascii_segment(m_start, m_end, in_math=True)
+
+    # Scan prose segments outside math spans.
+    cursor = body_start
+    for o_s, o_e in sorted(math_outer_spans):
+        if o_e <= body_start:
+            continue
+        if o_s > cursor:
+            _scan_non_ascii_segment(cursor, o_s, in_math=False)
+        cursor = max(cursor, o_e)
+    if cursor < len(masked):
+        _scan_non_ascii_segment(cursor, len(masked), in_math=False)
+
+    handled_spans.extend(non_ascii_spans)
+
+    # Check math spans for MISSING_THIN_SPACE and ITALIC_BARE_UNIT (plus embedded issues).
     for _, _, m_start, m_end in math_spans:
         seg = masked[m_start:m_end]
 
         # Check 2: MISSING_THIN_SPACE before \mathrm{...}
         for m in _NUM_BEFORE_MATHRM_RE.finditer(seg):
             abs_pos = m_start + m.start("macro")
+            if _overlaps_spans(m_start + m.start(), m_start + m.end(), handled_spans + syntax_edit_spans):
+                continue
             sep = m.group("sep")
             if sep in {r"\,", r"\thinspace"}:
                 continue
@@ -959,12 +1554,18 @@ def _analyze_and_optionally_fix(text: str, filename: str = "<input>") -> Tuple[A
                 f"{m.group('num')}\\,\\mathrm{{{unit_inner}}}",
             )
             edits.append((sep_start, sep_end, r"\,"))
+            handled_spans.append((m_start + m.start(), brace_close + 1))
 
         # Check 1: ITALIC_BARE_UNIT (and normalize inline informal/case/mu/chained errors)
         for m in _BARE_UNIT_IN_MATH_RE.finditer(seg):
             u_start = m_start + m.start("unit")
             u_end = m_start + m.end("unit")
-            if _overlaps_spans(u_start, u_end, mathrm_spans) or _overlaps_spans(u_start, u_end, si_spans):
+            if (
+                _overlaps_spans(u_start, u_end, mathrm_spans)
+                or _overlaps_spans(u_start, u_end, si_spans)
+                or _overlaps_spans(u_start, u_end, handled_spans)
+                or _overlaps_spans(u_start, u_end, syntax_edit_spans)
+            ):
                 continue
             # Do not match right after a backslash command (e.g. \sec, \mu, \sin).
             if u_start > 0 and masked[u_start - 1] == "\\":
@@ -988,9 +1589,7 @@ def _analyze_and_optionally_fix(text: str, filename: str = "<input>") -> Tuple[A
             if not _looks_like_unit_expr(raw_unit):
                 continue
 
-            sep = m.group("sep")
             sep_start = m_start + m.start("sep")
-            sep_end = m_start + m.end("sep")
             fixed_unit, sub_issues = _fix_unit_payload(raw_unit, siunitx=False)
             for code, rel, msg in sub_issues:
                 add_finding(code, u_start + rel, msg, rf"\mathrm{{{fixed_unit}}}" if fixed_unit != r"^{\circ}" else r"^{\circ}")
@@ -1012,22 +1611,95 @@ def _analyze_and_optionally_fix(text: str, filename: str = "<input>") -> Tuple[A
                     f"{m.group('num')}{replacement}",
                 )
                 edits.append((sep_start, u_end, replacement))
+            handled_spans.append((m_start + m.start(), u_end))
+
+        # Additive Check: MISSING_NUMERIC_UNIT_SPACE inside math mode (e.g. $10kg$, $2.4GHz$, $9.8m/s^2$)
+        for m in _GLUED_UNIT_MATH_RE.finditer(seg):
+            g_start = m_start + m.start()
+            g_end = m_start + m.end()
+            if (
+                _overlaps_spans(g_start, g_end, mathrm_spans)
+                or _overlaps_spans(g_start, g_end, si_spans)
+                or _overlaps_spans(g_start, g_end, num_spans)
+                or _overlaps_spans(g_start, g_end, handled_spans)
+                or _overlaps_spans(g_start, g_end, syntax_edit_spans)
+            ):
+                continue
+            raw_unit = text[m_start + m.start("unit") : m_start + m.end("unit")]
+            if not _looks_like_unit_expr(raw_unit):
+                continue
+            num_str = m.group("num")
+            fixed_unit, sub_issues = _fix_unit_payload(raw_unit, siunitx=False)
+            for code, rel, msg in sub_issues:
+                sev = "WARN" if code == "NON_ASCII_UNIT" else "ERROR"
+                add_finding(
+                    code,
+                    m_start + m.start("unit") + rel,
+                    msg,
+                    r"^{\circ}" if fixed_unit == r"^{\circ}" else rf"\mathrm{{{fixed_unit}}}",
+                    severity=sev,
+                )
+            if fixed_unit == r"^{\circ}":
+                repl = rf"{num_str}^{{\circ}}"
+            else:
+                repl = rf"{num_str}\,\mathrm{{{fixed_unit}}}"
+            add_finding(
+                "MISSING_NUMERIC_UNIT_SPACE",
+                g_start,
+                f"Missing space between numeric value '{num_str}' and unit '{raw_unit}'.",
+                repl,
+                severity="WARN",
+            )
+            edits.append((g_start, g_end, repl))
+            handled_spans.append((g_start, g_end))
+
+    # Additive Check: MISSING_NUMERIC_UNIT_SPACE in prose body (skipping TeX dimension lengths).
+    tex_dim_spans = _find_tex_dim_spans(masked)
+    for m in _GLUED_UNIT_PROSE_RE.finditer(masked, body_start):
+        pos_start = m.start()
+        pos_end = m.end()
+        if (
+            _overlaps_spans(pos_start, pos_end, si_spans)
+            or _overlaps_spans(pos_start, pos_end, num_spans)
+            or _overlaps_spans(pos_start, pos_end, mathrm_spans)
+            or _overlaps_spans(pos_start, pos_end, math_outer_spans)
+            or _overlaps_spans(pos_start, pos_end, tex_dim_spans)
+            or _overlaps_spans(pos_start, pos_end, handled_spans)
+            or _overlaps_spans(pos_start, pos_end, syntax_edit_spans)
+        ):
+            continue
+        raw_unit = text[m.start("unit") : m.end("unit")]
+        if not _looks_like_unit_expr(raw_unit):
+            continue
+        num_str = m.group("num")
+        fixed_unit, sub_issues = _fix_unit_payload(raw_unit, siunitx=False)
+        for code, rel, msg in sub_issues:
+            sev = "WARN" if code == "NON_ASCII_UNIT" else "ERROR"
+            add_finding(code, m.start("unit") + rel, msg, f"${num_str}\\,\\mathrm{{{fixed_unit}}}$", severity=sev)
+        repl = f"${num_str}\\,\\mathrm{{{fixed_unit}}}$"
+        add_finding(
+            "MISSING_NUMERIC_UNIT_SPACE",
+            pos_start,
+            f"Missing space between numeric value '{num_str}' and unit '{raw_unit}'.",
+            repl,
+            severity="WARN",
+        )
+        edits.append((pos_start, pos_end, repl))
+        handled_spans.append((pos_start, pos_end))
 
     # Check prose text (outside math, siunitx, and \mathrm) for obvious sloppy units.
-    # Avoid matching inside preamble (\documentclass, \title, etc. are already mostly clean).
-    body_start = 0
-    bd_m = _BEGIN_DOC_RE.search(masked)
-    if bd_m:
-        body_start = bd_m.end()
-
     for m in _PROSE_SLOPPY_RE.finditer(masked, body_start):
         pos_start = m.start()
         pos_end = m.end()
-        if _overlaps_spans(pos_start, pos_end, si_spans) or _overlaps_spans(pos_start, pos_end, mathrm_spans):
+        if (
+            _overlaps_spans(pos_start, pos_end, si_spans)
+            or _overlaps_spans(pos_start, pos_end, num_spans)
+            or _overlaps_spans(pos_start, pos_end, mathrm_spans)
+            or _overlaps_spans(pos_start, pos_end, math_outer_spans)
+            or _overlaps_spans(pos_start, pos_end, handled_spans)
+            or _overlaps_spans(pos_start, pos_end, syntax_edit_spans)
+        ):
             continue
-        if _overlaps_spans(pos_start, pos_end, [(s, e) for s, e, _, _ in math_spans]):
-            continue
-        # Ensure we didn't capture a valid chained expression like foo/bar/baz in prose that isn't units.
         raw_unit = text[m.start("unit") : m.end("unit")]
         if not _looks_like_unit_expr(raw_unit):
             continue

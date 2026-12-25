@@ -12,7 +12,9 @@ import tempfile
 import unittest
 
 from si_auditor import (
+    ADDITIVE_CHECK_CODES,
     ALL_CHECK_CODES,
+    ALL_EXTENDED_CHECK_CODES,
     __version__,
     audit_file,
     audit_path,
@@ -457,6 +459,345 @@ class TestChecksAndFixes(unittest.TestCase):
         self.assertIn("| Check | Status | Count | Description |", res_sloppy.stdout)
         self.assertIn("### Findings", res_sloppy.stdout)
         self.assertIn("`FAIL`", res_sloppy.stdout)
+
+
+class TestAdditiveSiunitxV3AndHygiene(unittest.TestCase):
+    def test_additive_check_catalog_exports(self) -> None:
+        self.assertEqual(len(ALL_CHECK_CODES), 8)
+        self.assertEqual(
+            set(ADDITIVE_CHECK_CODES),
+            {
+                "DEPRECATED_SIUNITX_V2",
+                "INVALID_SIUNITX_SYNTAX",
+                "NON_ASCII_UNIT",
+                "MISSING_NUMERIC_UNIT_SPACE",
+            },
+        )
+        self.assertEqual(ALL_EXTENDED_CHECK_CODES, ALL_CHECK_CODES + ADDITIVE_CHECK_CODES)
+
+    def test_deprecated_siunitx_v2_standalone_emits_info_advisory(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\SI{5}{m}$, $\si{m/s}$, $\SIrange{1}{5}{s}$, $\SIlist{1;2;3}{kg}$." "\n"
+            "\\end{document}\n"
+        )
+        rep = audit_text(src)
+        self.assertEqual(rep.verdict, "PASS")
+        self.assertEqual(rep.score, 100)
+        self.assertEqual(rep.errors, 0)
+        self.assertEqual(rep.warnings, 0)
+        adv = [f for f in rep.findings if f.code == "DEPRECATED_SIUNITX_V2"]
+        self.assertEqual(len(adv), 4)
+        self.assertTrue(all(f.severity == "INFO" for f in adv))
+        self.assertEqual({f.suggestion for f in adv}, {r"\qty", r"\unit", r"\qtyrange", r"\qtylist"})
+        self.assertEqual(next(c for c in rep.checks if c.code == "DEPRECATED_SIUNITX_V2").status, "INFO")
+
+    def test_mixed_v3_qtyproduct_and_complexqty_upgrades_v2(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\qtyproduct{2 x 3}{m}$, $\complexqty{1+2i}{V}$, $\SIrange{1}{4}{s}$, $\SIlist{2;4}{Hz}$." "\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        mixed = [f for f in rep.findings if f.code == "MIXED_SIUNITX_MACRO"]
+        self.assertEqual(len(mixed), 2)
+        self.assertIn(r"\qtyrange{1}{4}{s}", fixed)
+        self.assertIn(r"\qtylist{2;4}{Hz}", fixed)
+        self.assertEqual(audit_text(fixed).score, 100)
+        self.assertEqual(audit_text(fixed).errors, 0)
+
+    def test_missing_siunitx_package_detects_num_and_v3_macros(self) -> None:
+        for snippet in (
+            r"$\num{1.2e3}$",
+            r"$\numrange{1}{5}$",
+            r"$\numlist{1;2;3}$",
+            r"$\qtyproduct{2 x 3}{m}$",
+            r"$\complexqty{1+2i}{V}$",
+            r"$\ang{45}$",
+        ):
+            with self.subTest(snippet=snippet):
+                rep = audit_text(snippet)
+                self.assertIn("MISSING_SIUNITX_PACKAGE", {f.code for f in rep.findings})
+                self.assertEqual(rep.verdict, "FAIL")
+
+    def test_invalid_siunitx_syntax_missing_mandatory_args(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\qty{5}$, $\qty{5 m}$, $\SI{3}$, $\qtyrange{1}{2}$, $\SIrange{2}{4}$, $\numrange{1}$, $\qtylist{1;2}$." "\n"
+            "\\end{document}\n"
+        )
+        rep = audit_text(src)
+        self.assertEqual(rep.verdict, "FAIL")
+        self.assertLess(rep.score, 100)
+        bad = [f for f in rep.findings if f.code == "INVALID_SIUNITX_SYNTAX" and f.severity == "ERROR"]
+        self.assertEqual(len(bad), 7)
+        self.assertTrue(any(f.suggestion == r"\qty{5}{m}" for f in bad))
+
+    def test_invalid_siunitx_syntax_unclosed_delimiters(self) -> None:
+        src1 = "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n\\qty{5\n\\end{document}\n"
+        rep1 = audit_text(src1)
+        self.assertEqual(rep1.verdict, "FAIL")
+        self.assertTrue(any("Unclosed '{'" in f.message for f in rep1.findings))
+
+        src2 = "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n\\qty[round-mode=places{5}{m}\n\\end{document}\n"
+        rep2 = audit_text(src2)
+        self.assertEqual(rep2.verdict, "FAIL")
+        self.assertTrue(any("Unclosed optional argument" in f.message for f in rep2.findings))
+
+    def test_invalid_siunitx_syntax_empty_mandatory_args(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\qty{}{m}$, $\qty{5}{}$, $\unit{}$, $\num{}$, $\qtyrange{1}{}{m}$." "\n"
+            "\\end{document}\n"
+        )
+        rep = audit_text(src)
+        self.assertEqual(rep.verdict, "FAIL")
+        self.assertLess(rep.score, 100)
+        empties = [f for f in rep.findings if f.code == "INVALID_SIUNITX_SYNTAX" and "Empty mandatory" in f.message]
+        self.assertEqual(len(empties), 5)
+
+    def test_macro_definitions_not_flagged_as_invalid_syntax(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n"
+            "\\renewcommand{\\qty}[2]{#1\\,#2}\n"
+            "\\newcommand{\\unit}[1]{#1}\n"
+            "\\begin{document}\nOk.\n\\end{document}\n"
+        )
+        rep = audit_text(src)
+        self.assertEqual(rep.errors, 0)
+        self.assertNotIn("INVALID_SIUNITX_SYNTAX", {f.code for f in rep.findings})
+
+    def test_invalid_siunitx_syntax_unit_inside_num(self) -> None:
+        bad_src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\num{5 kg}$, $\num{9.8 m/s^2}$, $\num{2.4GHz}$, $\num{10\,\mathrm{m}}$, $\num{20 µm}$." "\n"
+            "\\end{document}\n"
+        )
+        rep = audit_text(bad_src)
+        self.assertEqual(rep.verdict, "FAIL")
+        num_unit = [f for f in rep.findings if f.code == "INVALID_SIUNITX_SYNTAX" and "inside '\\num" in f.message]
+        self.assertEqual(len(num_unit), 5)
+
+        good_src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\num{1.5e-3}$, $\num{1.2(3)}$, $\num{3.14}$, $\num{1+2i}$, $\num{6.022e23}$." "\n"
+            "\\end{document}\n"
+        )
+        good_rep = audit_text(good_src)
+        self.assertEqual(good_rep.verdict, "PASS")
+        self.assertEqual(good_rep.score, 100)
+        self.assertEqual(good_rep.findings, [])
+
+    def test_invalid_siunitx_syntax_delimiters_and_wrappers_in_unit_arg(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\qty{5}{$m$}$, $\qty{9}{\mathrm{kg}}$, $\qty{3}{\qty{1}{m}}$." "\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        bad = [f for f in rep.findings if f.code == "INVALID_SIUNITX_SYNTAX"]
+        self.assertEqual(len(bad), 3)
+        self.assertIn(r"\qty{5}{m}", fixed)
+        self.assertIn(r"\qty{9}{kg}", fixed)
+        # Nested \qty remains flagged until manually repaired.
+        after = audit_text(fixed)
+        self.assertEqual(after.verdict, "FAIL")
+        self.assertEqual(sum(1 for f in after.findings if f.code == "INVALID_SIUNITX_SYNTAX"), 1)
+
+    def test_invalid_siunitx_syntax_adjacent_num_and_unit_combined(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\num{5}\unit{m}$, $\num{12}\,\mathrm{kg}$, $\numrange{1}{5}\unit{m}$, $\numrange{2}{8}\,\unit{s}$." "\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        self.assertEqual(rep.verdict, "WARN")
+        self.assertLess(rep.score, 100)
+        self.assertEqual(sum(1 for f in rep.findings if f.code == "INVALID_SIUNITX_SYNTAX"), 4)
+        self.assertIn(r"\qty{5}{m}", fixed)
+        self.assertIn(r"\qty{12}{kg}", fixed)
+        self.assertIn(r"\qtyrange{1}{5}{m}", fixed)
+        self.assertIn(r"\qtyrange{2}{8}{s}", fixed)
+        after = audit_text(fixed)
+        self.assertEqual(after.verdict, "PASS")
+        self.assertEqual(after.score, 100)
+
+        legacy_src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            r"$\numrange{2}{8}\,\si{s}$." "\n"
+            "\\end{document}\n"
+        )
+        legacy_fixed, legacy_rep = fix_text(legacy_src)
+        self.assertEqual(legacy_rep.verdict, "WARN")
+        self.assertIn(r"\qtyrange{2}{8}{s}", legacy_fixed)
+        self.assertEqual(audit_text(legacy_fixed).score, 100)
+
+    def test_non_ascii_micro_units_detected_and_fixed(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            "Gap $1.5 \u00b5m$, waist 8 \u03bcm, current $20\u00b5A$, resistance $5 \u03bc\u03a9$, probe \\qty{10}{\u00b5m}.\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        self.assertEqual(rep.verdict, "WARN")
+        self.assertEqual(sum(1 for f in rep.findings if f.code == "NON_ASCII_UNIT"), 5)
+        self.assertIn(r"$1.5\,\mathrm{\mu m}$", fixed)
+        self.assertIn(r"$8\,\mathrm{\mu m}$", fixed)
+        self.assertIn(r"$20\,\mathrm{\mu A}$", fixed)
+        self.assertIn(r"$5\,\mathrm{\mu \Omega}$", fixed)
+        self.assertIn(r"\qty{10}{\micro\metre}", fixed)
+        after = audit_text(fixed)
+        self.assertEqual(after.verdict, "PASS")
+        self.assertEqual(after.score, 100)
+        self.assertEqual(fix_text(fixed)[0], fixed)
+
+    def test_non_ascii_temperature_units_detected_and_fixed(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            "Room $25\u00b0C$, bath 30 \u2103, fever $98.6\u00b0F$, oven 400 \u2109, cell \\qty{22}{\u00b0C}.\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        self.assertEqual(sum(1 for f in rep.findings if f.code == "NON_ASCII_UNIT"), 5)
+        self.assertIn(r"$25\,^{\circ}\mathrm{C}$", fixed)
+        self.assertIn(r"$30\,^{\circ}\mathrm{C}$", fixed)
+        self.assertIn(r"$98.6\,^{\circ}\mathrm{F}$", fixed)
+        self.assertIn(r"$400\,^{\circ}\mathrm{F}$", fixed)
+        self.assertIn(r"\qty{22}{\degreeCelsius}", fixed)
+        self.assertEqual(audit_text(fixed).score, 100)
+
+    def test_non_ascii_angstrom_ignores_scandinavian_names(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            "Anders \u00c5ngstr\u00f6m measured $1.5 \u00c5$, $500\u212b$, prose 2.2\u00c5, and \\qty{3.0}{\u00c5}.\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        self.assertEqual(sum(1 for f in rep.findings if f.code == "NON_ASCII_UNIT"), 4)
+        self.assertIn("\u00c5ngstr\u00f6m", fixed)
+        self.assertIn(r"$1.5\,\mathrm{\AA}$", fixed)
+        self.assertIn(r"$500\,\mathrm{\AA}$", fixed)
+        self.assertIn(r"$2.2\,\mathrm{\AA}$", fixed)
+        self.assertIn(r"\qty{3.0}{\text{\AA}}", fixed)
+        self.assertEqual(audit_text(fixed).score, 100)
+
+    def test_non_ascii_ohm_ignores_math_sets(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            "Domain $x \\in \u03a9$ has load $50 \u03a9$, pull-up 10 k\u03a9, sensor 5 \u2126, and \\qty{100}{\u03a9}.\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        self.assertEqual(sum(1 for f in rep.findings if f.code == "NON_ASCII_UNIT"), 4)
+        self.assertIn("x \\in \u03a9", fixed)
+        self.assertIn(r"$50\,\mathrm{\Omega}$", fixed)
+        self.assertIn(r"$10\,\mathrm{k\Omega}$", fixed)
+        self.assertIn(r"$5\,\mathrm{\Omega}$", fixed)
+        self.assertIn(r"\qty{100}{\ohm}", fixed)
+        self.assertEqual(audit_text(fixed).score, 100)
+
+    def test_non_ascii_bare_degree_detected_and_fixed(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+            "Tilt $\\theta = 45\u00b0$, phase 90\u00b0, and \\qty{30}{\u00b0}.\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        self.assertEqual(sum(1 for f in rep.findings if f.code == "NON_ASCII_UNIT"), 3)
+        self.assertIn(r"45^{\circ}", fixed)
+        self.assertIn(r"$90^{\circ}$", fixed)
+        self.assertIn(r"\qty{30}{\degree}", fixed)
+        self.assertEqual(audit_text(fixed).score, 100)
+
+    def test_non_ascii_units_ignored_in_comments_verbatim_and_verb(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\begin{document}\n"
+            "% 1.5 \u00b5m and 25\u00b0C and 1.5 \u00c5 and 50 \u03a9\n"
+            "Inline \\verb|20 \u03bcm, 30\u00b0C, 2 \u00c5| is safe.\n"
+            "\\begin{verbatim}\n"
+            "10\u00b5A and 100\u2103 and 5\u212b\n"
+            "\\end{verbatim}\n"
+            "\\begin{lstlisting}\n"
+            "50\u03a9 and 45\u00b0\n"
+            "\\end{lstlisting}\n"
+            "\\end{document}\n"
+        )
+        rep = audit_text(src)
+        self.assertEqual(rep.verdict, "PASS")
+        self.assertEqual(rep.score, 100)
+        self.assertEqual(rep.findings, [])
+
+    def test_missing_numeric_unit_space_in_math(self) -> None:
+        src = r"Params: $10kg$, $2.4GHz$, $500nm$, $100kPa$, $12eV$, $9.8m/s^2$, $3.2m/s/s$."
+        fixed, rep = fix_text(src)
+        self.assertEqual(rep.verdict, "FAIL")  # chained slash is ERROR
+        self.assertEqual(sum(1 for f in rep.findings if f.code == "MISSING_NUMERIC_UNIT_SPACE"), 7)
+        self.assertIn("CHAINED_SLASH_UNIT", {f.code for f in rep.findings})
+        self.assertIn(r"$10\,\mathrm{kg}$", fixed)
+        self.assertIn(r"$2.4\,\mathrm{GHz}$", fixed)
+        self.assertIn(r"$500\,\mathrm{nm}$", fixed)
+        self.assertIn(r"$100\,\mathrm{kPa}$", fixed)
+        self.assertIn(r"$12\,\mathrm{eV}$", fixed)
+        self.assertIn(r"$9.8\,\mathrm{m/s^2}$", fixed)
+        self.assertIn(r"$3.2\,\mathrm{m/s^2}$", fixed)
+        after = audit_text(fixed)
+        self.assertEqual(after.verdict, "PASS")
+        self.assertEqual(after.score, 100)
+        self.assertEqual(fix_text(fixed)[0], fixed)
+
+    def test_missing_numeric_unit_space_prose_and_tex_length_guards(self) -> None:
+        src = (
+            "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n"
+            "Measured 2.4GHz carrier, 100kPa pressure, 12eV beam, 5Kg load, and 1.5um gap.\n"
+            "Water H2O and CO2 in 3D modes (1st, 2nd) remain untouched.\n"
+            "Layout \\hspace{5mm}, \\setlength{\\parindent}{10mm}, and \\includegraphics[width=5cm]{fig.pdf} are safe.\n"
+            "\\begin{tabular}{p{3cm}}cell\\end{tabular}\n"
+            "\\end{document}\n"
+        )
+        fixed, rep = fix_text(src)
+        self.assertEqual(sum(1 for f in rep.findings if f.code == "MISSING_NUMERIC_UNIT_SPACE"), 5)
+        self.assertIn(r"$2.4\,\mathrm{GHz}$", fixed)
+        self.assertIn(r"$100\,\mathrm{kPa}$", fixed)
+        self.assertIn(r"$12\,\mathrm{eV}$", fixed)
+        self.assertIn(r"$5\,\mathrm{kg}$", fixed)
+        self.assertIn(r"$1.5\,\mathrm{\mu m}$", fixed)
+        self.assertIn("H2O", fixed)
+        self.assertIn("CO2", fixed)
+        self.assertIn("3D", fixed)
+        self.assertIn(r"\hspace{5mm}", fixed)
+        self.assertIn(r"\setlength{\parindent}{10mm}", fixed)
+        self.assertIn("width=5cm", fixed)
+        self.assertIn("p{3cm}", fixed)
+        self.assertEqual(audit_text(fixed).score, 100)
+
+    def test_cli_fail_on_warn_and_fix_for_additive_checks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            faulty = Path(tmp) / "warn_only.tex"
+            faulty.write_text(
+                "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\n"
+                "Temp $25\u00b0C$, gap $1.5 \u00b5m$, and freq $2.4GHz$.\n"
+                "\\end{document}\n",
+                encoding="utf-8",
+            )
+            res_default = _run_cli(str(faulty), "--format", "json")
+            self.assertEqual(res_default.returncode, 0)
+            payload = json.loads(res_default.stdout)
+            self.assertEqual(payload["verdict"], "WARN")
+            self.assertLess(payload["score"], 100)
+
+            res_strict = _run_cli(str(faulty), "--fail-on-warn")
+            self.assertEqual(res_strict.returncode, 1)
+
+            res_preview = _run_cli(str(faulty), "--fix-preview")
+            self.assertEqual(res_preview.returncode, 0)
+            self.assertIn(r"25\,^{\circ}\mathrm{C}", res_preview.stdout)
+            self.assertIn(r"2.4\,\mathrm{GHz}", res_preview.stdout)
+
+            res_fix = _run_cli(str(faulty), "--fix", "--fail-on-warn", "--format", "json")
+            self.assertEqual(res_fix.returncode, 0)
+            fixed_payload = json.loads(res_fix.stdout)
+            self.assertEqual(fixed_payload["verdict"], "PASS")
+            self.assertEqual(fixed_payload["score"], 100)
 
 
 if __name__ == "__main__":

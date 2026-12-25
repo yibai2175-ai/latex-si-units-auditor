@@ -35,7 +35,18 @@ Every check contributes equally to the `0–100` hygiene score (`8/8 PASS` = `10
 | 5 | `RAW_MU_UNIT` | ASCII `mu`/`u` micro prefix (`um`, `mu m`, `uA`, `us` in math/siunitx) | `\mu` (math) or `\micro\metre` / `\micro\second` / `\micro\ampere` (`siunitx`) |
 | 6 | `MIXED_SIUNITX_MACRO` | Legacy `\SI{}` / `\si{}` mixed with modern `\qty{}` / `\unit{}` in one document | Upgrades legacy macros to `\qty{}` / `\unit{}` |
 | 7 | `CHAINED_SLASH_UNIT` | Malformed chained slash units (`m/s/s`, `m/s^2/s`, `J/kg/K`) | Collapses to `m/s^2`, `m/s^3`, `J/(kg\,K)` |
-| 8 | `MISSING_SIUNITX_PACKAGE` | `\qty` / `\SI` / `\unit` / `\si` used without `\usepackage{siunitx}` | Inserts `\usepackage{siunitx}` in the preamble |
+| 8 | `MISSING_SIUNITX_PACKAGE` | `\qty` / `\SI` / `\unit` / `\si` (plus `\num*`, `\qtyproduct`, `\complexqty`, `\ang`) used without `\usepackage{siunitx}` | Inserts `\usepackage{siunitx}` in the preamble |
+
+### Additive `siunitx` v3 & Physics Unit Hygiene Checks
+
+Exported as `ADDITIVE_CHECK_CODES` (`ALL_EXTENDED_CHECK_CODES = ALL_CHECK_CODES + ADDITIVE_CHECK_CODES`), preserving the original 8-check `ALL_CHECK_CODES` contract:
+
+| Check Code | Severity | What It Detects | Behavior / Auto-Fix |
+| :--- | :---: | :--- | :--- |
+| `DEPRECATED_SIUNITX_V2` | `INFO` | Standalone deprecated v2 macros (`\SI`, `\si`, `\SIrange`, `\SIlist`) with no v3 macros | Non-failing migration advisory to `\qty`, `\unit`, `\qtyrange`, `\qtylist` |
+| `INVALID_SIUNITX_SYNTAX` | `ERROR` / `WARN` | Missing/unclosed/empty args, unit inside `\num{...}`, `$` or `\mathrm{}` wrapper in unit arg, nested `siunitx`, adjacent `\num`/`\numrange` + `\unit`/`\si`/`\mathrm` | Unwraps `$`/`\mathrm{}` and combines adjacent `\num`+`\unit` → `\qty` & `\numrange`+`\unit` → `\qtyrange` |
+| `NON_ASCII_UNIT` | `WARN` | Raw Unicode `µm`/`μm`, `°C`/`℃`/`°F`/`℉`, `Å`/`Å`, `Ω`/`Ω`, `45°` (skips comments, `verbatim`/`\verb`, names like `Ångström`, math sets `$x \in Ω$`) | Rewrites to pure ASCII LaTeX (`\mu m`, `^{\circ}\mathrm{C}`, `\AA`, `\Omega`, `^{\circ}`, `\degreeCelsius`, `\text{\AA}`, `\ohm`) |
+| `MISSING_NUMERIC_UNIT_SPACE` | `WARN` | Numeric values glued to SI units without space (`10kg`, `2.4GHz`, `9.8m/s^2`, `5Kg`, `1.5um`; skips `H2O`, `CO2`, `3D`, `\hspace{5mm}`, `width=5cm`, `p{3cm}`) | Inserts upright `\,\mathrm{...}` (`$10\,\mathrm{kg}$`, `$9.8\,\mathrm{m/s^2}$`) |
 
 ---
 
@@ -201,17 +212,20 @@ python3 -W error::RuntimeWarning -m unittest -v tests/test_si_auditor.py
 
 ## Companion Tools & Research Suites
 
-Take your manuscript from SI-unit hygiene to symbolic proof auditing and interactive simulations:
+Take your manuscript from SI-unit hygiene to symbolic proof auditing, arXiv packaging safety, and interactive simulations:
 
 | Resource | Details | Link |
 | :--- | :--- | :--- |
+| **`physics-latex-referee`** | Companion LaTeX physics referee checker (`main` at `2c7a730`) | [github.com/yibai2175-ai/physics-latex-referee](https://github.com/yibai2175-ai/physics-latex-referee) |
+| **`sympy-physics-verifier`** | Companion symbolic residual verifier CLI & tests (`main` at `c08d273`) | [github.com/yibai2175-ai/sympy-physics-verifier](https://github.com/yibai2175-ai/sympy-physics-verifier) |
+| **`arxiv-latex-preflight`** | Companion arXiv source/bundle preflight & safety checker (`main` at `70ae8d2`) | [github.com/yibai2175-ai/arxiv-latex-preflight](https://github.com/yibai2175-ai/arxiv-latex-preflight) |
 | **SI Units LaTeX Checker (Browser)** | Instant zero-install browser SI-unit & `siunitx` checker (`30/30` EN/JP free browser tools, `60` localized pages, `135` sitemap routes, `60/60` reciprocal `hreflang`) | [Open `/tools/si-units-latex-checker/`](https://yibai2175-ai.github.io/tools/si-units-latex-checker/) |
 | **Pack 02 `v3.0`** | AI Physics Referee Cross-Audit & 8 SymPy Verification Suites (`lekie`) | [View Pack 02 `v3.0` (`lekie`)](https://yibai4.gumroad.com/l/lekie) |
 | **Pack 04 `v2.0`** | AP/IB/Olympiad Math & Physics Kit — code `CALC14` | [View Pack 04 `v2.0` (`CALC14`)](https://yibai4.gumroad.com/l/evgdqu) |
-| **All-Access Bundle `v5.0` (Packs 01–06)** | `341` entries (`338` files across Packs 01–06) — **`$135 → $45 w/ BUNDLE45`** (`67% OFF`, reg. `$59`; individual codes: `EARLY19`, `ALGO14`, `CALC14`, `DECK9`, `MCP19`) | [View All-Access Bundle `v5.0` (`BUNDLE45`)](https://yibai4.gumroad.com/l/hrtmnw) |
+| **All-Access Bundle `v6.5` (Packs 01–06)** | Complete Yibai Studio / ActionBridge Labs STEM & MCP pack bundle (`BUNDLE45`) | [View All-Access Bundle `v6.5` (`BUNDLE45`)](https://yibai4.gumroad.com/l/hrtmnw) |
 | **24-Model Interactive Physics Lab (`/lab v6.5`)** | Live 60fps browser physics simulation sandbox (`#lab-featured-strip` & `?model=` permalinks) | [Open `/lab#lab-featured-strip`](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab#lab-featured-strip) |
-| **Live MCP Playground (`actionbridge-mcp` `v2.2.0`)** | `22` live read-only `/mcp` tools (`44` presets, `5,883` tok / `95/100 PASS`, `BURIED_NORMATIVE_CONSTRAINT`, `HTTPS_DOWNGRADE_REDIRECT`, `BROWSER_ORIGIN_BLOCKED`) | [Open `/playground`](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/playground) · [Dogfood preset](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/playground?tool=audit_mcp_token_budget&preset=dogfood) |
-| **Glama MCP Connector (`TDQS 4.2/5.0`)** | ActionBridge MCP remote connector directory listing | [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.yibai2175-ai/actionbridge-mcp) |
+| **Live MCP Playground (`actionbridge-mcp`)** | Live Cloud Run revision `actionbridge-mcp-00077-zzk` (`ec59d9c`, `608/608`, `53` suites) vs GitHub `main` `624a175` (`632/632`, `55` suites, CI `51841799372`) | [Open `/playground`](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/playground) · [Dogfood preset](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/playground?tool=audit_mcp_token_budget&preset=dogfood) |
+| **Glama MCP Connector** | ActionBridge MCP remote connector directory listing | [Glama MCP Connector](https://glama.ai/mcp/connectors/io.github.yibai2175-ai/actionbridge-mcp) |
 
 More open-source tools: [github.com/yibai2175-ai](https://github.com/yibai2175-ai) · Contact: `yibai2175@gmail.com`
 
@@ -225,10 +239,10 @@ Explore 24 deterministic, browser-native 60fps physics and math simulations (zer
 | :--- | :--- |
 | **Live 24-Model Interactive Physics Lab (`/lab v6.5`)** | [actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab#lab-featured-strip](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/lab#lab-featured-strip) |
 | **Live 1080p Showcase (`/showcase`)** | [actionbridge-mcp-hf3mflzhvq-de.a.run.app/showcase](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/showcase) |
-| **Live MCP Playground (`actionbridge-mcp` `v2.2.0`, `22` `/mcp` tools, `5,883` tok / `95/100 PASS`)** | [Dogfood Audit (`?tool=audit_mcp_token_budget&preset=dogfood`)](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/playground?tool=audit_mcp_token_budget&preset=dogfood) |
-| **Glama MCP Connector (`TDQS 4.2/5.0`)** | [glama.ai/mcp/connectors/io.github.yibai2175-ai/actionbridge-mcp](https://glama.ai/mcp/connectors/io.github.yibai2175-ai/actionbridge-mcp) |
+| **Live MCP Playground (`actionbridge-mcp-00077-zzk`, `ec59d9c`, `608/608`, `53` suites; `main` `624a175`, `632/632`, `55` suites, CI `51841799372`)** | [Dogfood Audit (`?tool=audit_mcp_token_budget&preset=dogfood`)](https://actionbridge-mcp-hf3mflzhvq-de.a.run.app/playground?tool=audit_mcp_token_budget&preset=dogfood) |
+| **Glama MCP Connector** | [glama.ai/mcp/connectors/io.github.yibai2175-ai/actionbridge-mcp](https://glama.ai/mcp/connectors/io.github.yibai2175-ai/actionbridge-mcp) |
 | **Free Browser Tools (`30/30` EN/JP, `60` localized pages, `135` sitemap routes)** | [EN `/tools/`](https://yibai2175-ai.github.io/tools/) · [JP `/jp/tools/`](https://yibai2175-ai.github.io/jp/tools/) |
-| **All-Access Bundle `v5.0` (Packs 01–06, `341` entries, `$135 → $45 w/ BUNDLE45`, reg. `$59`)** | [yibai4.gumroad.com/l/hrtmnw](https://yibai4.gumroad.com/l/hrtmnw) |
+| **All-Access Bundle `v6.5` (Packs 01–06, `BUNDLE45`)** | [yibai4.gumroad.com/l/hrtmnw](https://yibai4.gumroad.com/l/hrtmnw) |
 
 ---
 
